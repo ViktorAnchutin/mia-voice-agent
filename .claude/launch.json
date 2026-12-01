@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "test-ui",
+      "runtimeExecutable": "env",
+      "runtimeArgs": ["AGENT_NAME=dating-onboarding-dev", "uv", "run", "server.py"],
+      "port": 8000
+    }
+  ]
+}

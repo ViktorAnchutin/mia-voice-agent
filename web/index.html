@@ -1,0 +1,349 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Mia Onboarding</title>
+<style>
+  :root { --bg:#faf8f6; --fg:#1d1b1a; --muted:#77706a; --card:#fff; --line:#e7e1dc; --accent:#d6456b; --user:#f1ece8; --stage1:#fdeef2; --stage2:#f3eefb; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#161413; --fg:#efe9e4; --muted:#9d958e; --card:#201d1c; --line:#34302d; --accent:#f06a8e; --user:#2b2725; --stage1:#2a2024; --stage2:#221f2b; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 system-ui,-apple-system,sans-serif; }
+  html, body { height:100%; }
+  main { max-width:1100px; height:100dvh; margin:0 auto; padding:24px 16px; display:grid; grid-template-columns:minmax(0,1fr) auto; gap:24px; }
+  .left { display:flex; flex-direction:column; min-height:0; }
+  .right { align-self:start; position:sticky; top:24px; }
+  #logwrap { flex:1; min-height:0; overflow-y:auto; padding-right:4px; }
+  @media (max-width: 760px) {
+    main { grid-template-columns:1fr; grid-template-rows:auto minmax(0,1fr); height:100dvh; }
+    .right { order:-1; position:static; justify-self:center; }
+    #stage { height:min(270px, 38dvh) !important; }
+  }
+  h1 { font-size:22px; margin:0 0 4px; }
+  p.sub { color:var(--muted); margin:0 0 24px; }
+  .modes { display:grid; gap:8px; margin-bottom:16px; }
+  .modes.compact { display:none; }
+  .mode { display:flex; gap:12px; align-items:flex-start; padding:12px 14px; border:1px solid var(--line); border-radius:12px; background:var(--card); cursor:pointer; }
+  .mode:has(input:checked) { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent); }
+  .mode input { margin-top:4px; accent-color:var(--accent); }
+  .mode b { display:block; }
+  .mode span { color:var(--muted); font-size:13px; }
+  .mode.disabled { opacity:.5; pointer-events:none; }
+  .mode[hidden] { display:none; }
+  .bar { display:flex; gap:12px; align-items:center; margin-bottom:20px; }
+  button { font:inherit; font-weight:600; border:0; border-radius:999px; padding:10px 22px; background:var(--accent); color:#fff; cursor:pointer; }
+  button.stop { background:var(--fg); color:var(--bg); }
+  button:disabled { opacity:.5; cursor:default; }
+  button.ghost { background:none; color:var(--fg); border:1px solid var(--line); }
+  #status { color:var(--muted); font-size:13px; }
+  #status.live::before { content:""; display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--accent); margin-right:6px; animation:p 1.2s infinite; }
+  @keyframes p { 50% { opacity:.3; } }
+  #log { display:flex; flex-direction:column; gap:8px; }
+  .msg { max-width:85%; padding:8px 12px; border-radius:14px; background:var(--card); border:1px solid var(--line); }
+  .msg.user { align-self:flex-end; background:var(--user); border-color:transparent; }
+  .msg.interim { opacity:.6; }
+  .toggle { display:flex; gap:6px; align-items:center; font-size:14px; color:var(--muted); cursor:pointer; }
+  .toggle input { accent-color:var(--accent); }
+  #stage { position:relative; height:min(487px, calc(100dvh - 48px)); aspect-ratio:368/560; margin:0; border-radius:20px; overflow:hidden; background:var(--card); border:1px solid var(--line); }
+  #stage video { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+  #placeholder { position:absolute; inset:0; display:grid; place-items:center; color:var(--muted); font-size:13px; transition:opacity .4s; }
+  #stage.live #placeholder { opacity:0; }
+  .msg small { display:block; color:var(--muted); font-size:11px; }
+  .lat { align-self:center; font-size:12px; color:var(--muted); font-variant-numeric:tabular-nums; }
+  .lat b { color:var(--fg); }
+  .lat.slow b { color:#c0392b; }
+  #latsum { font-size:13px; color:var(--muted); font-variant-numeric:tabular-nums; }
+  #stage.face3d { background:radial-gradient(circle at 50% 35%, var(--stage1), var(--stage2)); }
+  #stage canvas { position:absolute; inset:0; width:100%; height:100%; display:block; }
+  #stage canvas[hidden] { display:none; }
+  #stage.ready #placeholder { opacity:0; }
+  #credit { position:absolute; left:10px; bottom:8px; font-size:10px; color:var(--muted); opacity:.7; }
+  #credit a { color:inherit; }
+  /* Face picker, shown after Connect */
+  #picker { margin:-4px 0 20px; }
+  #picker p { margin:0 0 10px; font-weight:600; }
+  .faces { display:grid; grid-template-columns:repeat(4, minmax(0, 150px)); gap:10px; }
+  .faces button { display:flex; flex-direction:column; gap:2px; padding:0 0 10px; border-radius:14px; background:var(--card);
+                  color:var(--fg); border:1px solid var(--line); text-align:left; overflow:hidden; font-weight:400; }
+  .faces button:hover { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent); }
+  .faces .pic { width:100%; aspect-ratio:368/460; object-fit:cover; object-position:top; display:block; margin-bottom:6px;
+                background:radial-gradient(circle at 50% 35%, var(--stage1), var(--stage2)); }
+  .faces .pic.none { display:grid; place-items:center; color:var(--muted); }
+  .faces b, .faces span { padding:0 10px; }
+  .faces span { color:var(--muted); font-size:12px; line-height:1.35; }
+  .faces button[hidden] { display:none; }
+  #cancel { background:none; color:var(--muted); padding:8px 0 0; font-weight:400; font-size:13px; }
+  @media (max-width: 760px) { .faces { grid-template-columns:repeat(3, minmax(0, 1fr)); } }
+</style>
+</head>
+<body>
+<main>
+ <section class="left">
+  <h1>Mia — dating onboarding</h1>
+  <p class="sub">Pick a voice setup, press Connect, then choose how Mia appears. Each connect starts a fresh call.</p>
+
+  <div class="modes" id="modes">
+    <label class="mode"><input type="radio" name="mode" value="pipeline" checked />
+      <div><b>Pipeline — Flux STT → Gemini 3.5 Flash-Lite → Cartesia Sonic 3.6</b><span>Cascade with preemptive generation; most controllable.</span></div></label>
+    <label class="mode" data-mode="gemini" hidden><input type="radio" name="mode" value="gemini" />
+      <div><b>Realtime — Google Gemini 3.8 Live</b><span>Speech-to-speech; Gemini's own turn detection decides when you're done.</span></div></label>
+    <label class="mode" data-mode="duplex" hidden><input type="radio" name="mode" value="duplex" />
+      <div><b>Duplex — OpenAI GPT-Live</b><span>Full-duplex: listens while speaking, the model handles turn-taking itself.</span></div></label>
+  </div>
+
+  <div class="bar">
+    <button id="btn">Connect</button>
+    <button id="change" class="ghost" hidden>← Change setup</button>
+    <button id="sound" hidden>Tap to hear Mia</button>
+    <span id="status">Not connected</span>
+  </div>
+
+  <div id="picker" hidden>
+    <p>How should Mia appear?</p>
+    <div class="faces">
+      <button data-face="none"><div class="pic none"><svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></div>
+        <b>Voice only</b><span>No face</span></button>
+      <button data-face="3d"><img class="pic" src="/face-3d.jpg" alt="Mia portrait puppet" />
+        <b>Portrait puppet · WebGL</b><span>Her portrait, animated in your browser. Free.</span></button>
+      <button data-face="rive"><img class="pic" src="/face-rive.jpg" alt="Mia vector character" />
+        <b>Vector character · Rive (beta)</b><span>2D character with gestures. Free.</span></button>
+      <button data-face="video" hidden><img class="pic" src="/avatar.png" alt="Mia video face" />
+        <b>Live video · LemonSlice</b><span>AI video from the cloud. Paid, ~1 s delay.</span></button>
+    </div>
+    <button id="cancel">Cancel</button>
+  </div>
+
+  <div id="latsum" hidden></div>
+
+  <div id="logwrap"><div id="log"></div></div>
+ </section>
+
+ <aside class="right">
+  <div id="stage" hidden>
+    <video id="video" autoplay playsinline muted></video>
+    <div id="placeholder">Mia is joining…</div>
+    <div id="credit"></div>
+  </div>
+ </aside>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/livekit-client@2.23.0/dist/livekit-client.umd.js"></script>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/",
+  "@pixiv/three-vrm": "https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@3.6.0/lib/three-vrm.module.min.js"
+}}
+</script>
+<script>
+const { Room, RoomEvent, Track } = LivekitClient;
+const btn = document.getElementById('btn');
+const statusEl = document.getElementById('status');
+const log = document.getElementById('log');
+const modes = document.getElementById('modes');
+const picker = document.getElementById('picker');
+const stage = document.getElementById('stage');
+const video = document.getElementById('video');
+const logwrap = document.getElementById('logwrap');
+const soundBtn = document.getElementById('sound');
+soundBtn.onclick = () => room && room.startAudio().then(() => { soundBtn.hidden = room.canPlaybackAudio; });
+let room = null;
+// Realtime/duplex options only show where the server allows them (local runs, not fly),
+// and the paid video face only where the server allows LemonSlice.
+fetch('/modes').then(r => r.json()).then(({ modes: allowed, video_face }) => {
+  document.querySelectorAll('.mode[data-mode]').forEach(el => { el.hidden = !allowed.includes(el.dataset.mode); });
+  document.querySelectorAll('[data-face=video]').forEach(b => { b.hidden = !video_face; });
+}).catch(() => {});
+
+// In-browser faces (web/face3d.js, web/face-rive.js; same API), each loaded the first time
+// someone picks it, then kept. `face3d` is the one the current call uses.
+const LOCAL_FACES = { '3d': '/face3d.js', rive: '/face-rive.js' };
+const localFaces = {}, localLoading = {}, localCredit = {};
+let face3d = null, localKind = null;
+function load3d(kind) {
+  localLoading[kind] ??= import(LOCAL_FACES[kind]).then(async (m) => {
+    localCredit[kind] = m.MODEL_CREDIT;
+    if (localKind === kind) document.getElementById('credit').innerHTML = m.MODEL_CREDIT;
+    localFaces[kind] = await m.createFace(stage);
+    localFaces[kind].canvas.hidden = localKind !== kind;
+    if (localKind === kind) face3d = localFaces[kind];
+    return localFaces[kind];
+  }).catch((e) => { document.getElementById('placeholder').textContent = 'Could not load the face.'; reportError(e); localLoading[kind] = null; });
+  return localLoading[kind];
+}
+const bubbles = new Map(); // stream id -> element (live-updating transcription)
+
+function setStatus(text, live = false) { statusEl.textContent = text; statusEl.className = live ? 'live' : ''; }
+function lockModes(lock) { modes.classList.toggle('compact', lock); }
+
+function bubble(id, who, isUser) {
+  let el = bubbles.get(id);
+  if (!el) {
+    el = document.createElement('div');
+    el.className = 'msg' + (isUser ? ' user' : '');
+    el.innerHTML = `<small></small><div></div>`;
+    el.querySelector('small').textContent = who;
+    log.appendChild(el);
+    bubbles.set(id, el);
+  }
+  return el.querySelector('div');
+}
+
+// Connect opens the face picker; picking a face starts the call (that tap also unlocks audio
+// and asks for the mic, which iPhone Safari requires).
+function showPicker(show) { picker.hidden = !show; btn.disabled = show; }
+picker.querySelectorAll('[data-face]').forEach(b => { b.onclick = () => { showPicker(false); connect(b.dataset.face); }; });
+document.getElementById('cancel').onclick = () => showPicker(false);
+
+// faceKind: 'none' | '3d' | 'rive' | 'video'
+async function connect(faceKind) {
+  const mode = document.querySelector('input[name=mode]:checked').value;
+  btn.disabled = true; lockModes(true); setStatus('Connecting…');
+  log.innerHTML = ''; bubbles.clear();
+  lat.reset();
+  // Create the room and unlock audio *inside the click*: the face's audio only arrives
+  // ~6 s later, and browsers (Safari especially) block sound that starts that long after
+  // a click unless playback was unlocked during it. webAudioMix plays every remote track
+  // through one AudioContext, which startAudio() resumes right now.
+  room = new Room({ adaptiveStream: true, dynacast: true, webAudioMix: true });
+  room.startAudio().catch(() => {});
+  // Ask for the mic in the same tap too. Asking after the token fetch and connect (which can
+  // take seconds when the server is waking up) makes iPhone Safari refuse it.
+  const micReq = LivekitClient.createLocalAudioTrack({ echoCancellation: true, noiseSuppression: true, autoGainControl: true });
+  let mic = null;
+  const local = faceKind in LOCAL_FACES; // drawn in the browser
+  try {
+    mic = await micReq;
+    stage.hidden = faceKind === 'none'; stage.classList.remove('live');
+    stage.classList.toggle('face3d', local);
+    video.hidden = faceKind !== 'video';
+    localKind = local ? faceKind : null; face3d = localFaces[faceKind] || null;
+    for (const k in localFaces) localFaces[k].canvas.hidden = k !== faceKind;
+    stage.classList.toggle('ready', !!face3d); // face already loaded: no placeholder
+    if (local) { document.getElementById('placeholder').textContent = 'Loading Mia…'; load3d(faceKind).then(() => stage.classList.toggle('ready', !!face3d)); }
+    else document.getElementById('placeholder').textContent = 'Mia is joining…';
+    document.getElementById('credit').hidden = !local;
+    if (localCredit[faceKind]) document.getElementById('credit').innerHTML = localCredit[faceKind];
+    const res = await fetch(`/token?mode=${mode}&avatar=${faceKind === 'video' ? 1 : 0}`);
+    if (!res.ok) throw new Error(await res.text());
+    const { url, token } = await res.json();
+
+    room.on(RoomEvent.TrackSubscribed, async (track, _pub, participant) => {
+      if (track.kind === Track.Kind.Audio) {
+        document.body.appendChild(track.attach());
+        if (local && participant.isAgent) (await load3d(faceKind))?.setVoice(track);
+      }
+      if (track.kind === Track.Kind.Video && faceKind === 'video') { track.attach(video); stage.classList.add('live'); }
+    });
+    if (local) {
+      room.on(RoomEvent.TrackUnsubscribed, (_t, _p, participant) => { if (participant.isAgent) face3d?.setVoice(null); });
+      // her state (listening / thinking / speaking) drives expression and gaze
+      room.on(RoomEvent.ParticipantAttributesChanged, (changed, p) => {
+        if (p.isAgent && changed['lk.agent.state']) face3d?.setState(changed['lk.agent.state']);
+      });
+      room.on(RoomEvent.ActiveSpeakersChanged, (speakers) => {
+        face3d?.setUserSpeaking(speakers.some((s) => s.identity === room.localParticipant.identity));
+      });
+    }
+    room.on(RoomEvent.ParticipantConnected, (p) => { if (p.isAgent) setStatus(`Talking to Mia (${mode})`, true); });
+    room.on(RoomEvent.Disconnected, () => cleanup());
+    room.on(RoomEvent.AudioPlaybackStatusChanged, () => { soundBtn.hidden = room.canPlaybackAudio; });
+    // Each spoken segment arrives as several streams (interim ones, then a final one) sharing
+    // lk.segment_id. Key bubbles by segment and replace the text, so it updates in place.
+    // Latency breakdown the agent measures for each reply (see agent.py send_latency).
+    room.registerTextStreamHandler('mia.latency', async (reader) => {
+      lat.agent(JSON.parse(await reader.readAll()));
+    });
+    room.registerTextStreamHandler('lk.transcription', async (reader, info) => {
+      const isUser = info.identity === room.localParticipant.identity;
+      const segId = reader.info.attributes?.['lk.segment_id'] || reader.info.id;
+      const el = bubble(segId, isUser ? 'You' : 'Mia', isUser);
+      let text = '';
+      try {
+        for await (const chunk of reader) {
+          text += chunk;
+          el.textContent = text;
+          if (!isUser && local) face3d?.say(chunk);
+          el.parentElement.classList.toggle('interim', reader.info.attributes?.['lk.transcription_final'] !== 'true' && isUser);
+          logwrap.scrollTop = logwrap.scrollHeight;
+        }
+      } catch (_) { /* stream aborted mid-way; keep what we have */ }
+    });
+
+    await room.connect(url, token);
+    await room.localParticipant.publishTrack(mic);
+    setStatus('Waiting for Mia to join…', true);
+    btn.textContent = 'Disconnect'; btn.className = 'stop'; btn.disabled = false; changeBtn.hidden = false;
+  } catch (e) {
+    const r = room;
+    reportError(e);
+    setStatus('Error: ' + friendlyError(e)); cleanup();
+    if (mic) mic.stop(); else micReq.then(t => t.stop()).catch(() => {});
+    if (r) await r.disconnect();
+  }
+}
+
+function friendlyError(e) {
+  if (e && (e.name === 'NotAllowedError' || /not allowed|denied|permission/i.test(e.message || ''))) {
+    return /iPhone|iPad/.test(navigator.userAgent)
+      ? 'Microphone is blocked. Tap "aA" in the address bar → Website Settings → Microphone → Allow, then reload and Connect. (Also check Settings → Apps → Safari → Microphone.)'
+      : 'Microphone is blocked. Allow microphone access for this site in your browser, then reload and Connect.';
+  }
+  if (e && e.name === 'NotFoundError') return 'No microphone found.';
+  return (e && e.message) || String(e);
+}
+
+// Send browser-side errors to the server log (fly logs) so they can be diagnosed remotely.
+function reportError(e) {
+  try {
+    fetch('/client-error', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: e && e.name, message: e && e.message, ua: navigator.userAgent }) });
+  } catch (_) {}
+}
+
+// ---- Time to first audio ----------------------------------------------------------------
+// One row per reply, from the agent's own metrics (agent.py send_latency): e2e = from the end
+// of your speech to Mia's first audio frame leaving the agent, plus where that time went.
+// Playing it here adds roughly 0.1–0.3 s of network on top. The numbers arrive when Mia
+// finishes the reply.
+const lat = (() => {
+  let e2es = [];
+  const sum = document.getElementById('latsum');
+  const fmt = (v) => v == null ? '–' : v.toFixed(2);
+  return {
+    // m = {first_audio, source, parts: [[label, seconds], ...]}; see modes/common.py.
+    agent(m) {
+      if (m.first_audio == null) return;
+      const el = document.createElement('div');
+      el.className = 'lat' + (m.first_audio > 1.5 ? ' slow' : '');
+      el.innerHTML = `⏱ <b>${fmt(m.first_audio)} s</b> to first audio <span></span>`;
+      el.querySelector('span').textContent = (m.parts || []).map(([k, v]) => ` · ${k} ${fmt(v)}`).join('')
+        + (m.source ? ` · (${m.source})` : '');
+      log.appendChild(el); logwrap.scrollTop = logwrap.scrollHeight;
+      e2es.push(m.first_audio);
+      const sorted = [...e2es].sort((x, y) => x - y), med = sorted[Math.floor(sorted.length / 2)];
+      sum.hidden = false;
+      sum.textContent = `Time to first audio — median ${fmt(med)} s · best ${fmt(sorted[0])} s · worst ${fmt(sorted[sorted.length - 1])} s · ${sorted.length} replies`;
+    },
+    reset() { e2es = []; sum.hidden = true; },
+  };
+})();
+
+function cleanup() {
+  soundBtn.hidden = true; changeBtn.hidden = true;
+  face3d?.reset();
+  video.srcObject = null; stage.classList.remove('live'); stage.hidden = true;
+  document.querySelectorAll('body > audio').forEach(a => a.remove());
+  room = null; btn.textContent = 'Connect'; btn.className = ''; btn.disabled = false; lockModes(false);
+  if (!statusEl.textContent.startsWith('Error')) setStatus('Not connected');
+}
+
+btn.onclick = () => room ? room.disconnect() : showPicker(true);
+// Mid-call: hang up and go straight back to the voice choices and the face picker.
+const changeBtn = document.getElementById('change');
+changeBtn.onclick = async () => { if (room) await room.disconnect(); window.scrollTo(0, 0); showPicker(true); };
+</script>
+</body>
+</html>

@@ -1,0 +1,257 @@
+<title>How Mia's Call Works</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one reading column; the diagram breaks wider; numbered steps follow the real order of a call. */
+:root {
+  --bg: #f6f7f8; --surface: #ffffff; --fg: #17202a; --muted: #5b6772; --line: #d6dce1;
+  --audio: #0f8a7e;   /* media over WebRTC */
+  --control: #8a5a00; /* tokens, dispatch, signalling */
+  --model: #6a4bc4;   /* model calls */
+  --tint: #eef2f4;
+  --display: "Space Grotesk", "Helvetica Neue", Arial, sans-serif;
+  --body: "Inter", system-ui, -apple-system, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #12171b; --surface: #1a2126; --fg: #e6ebee; --muted: #9aa7b1; --line: #2e3840;
+  --audio: #3cc3b3; --control: #e0a73c; --model: #a48cf0; --tint: #1f272d; color-scheme: dark; } }
+:root[data-theme="dark"] {
+  --bg: #12171b; --surface: #1a2126; --fg: #e6ebee; --muted: #9aa7b1; --line: #2e3840;
+  --audio: #3cc3b3; --control: #e0a73c; --model: #a48cf0; --tint: #1f272d; color-scheme: dark; }
+
+body { background: var(--bg); color: var(--fg); font: 16px/1.6 var(--body);
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 40px 64px; }
+.wrap { max-width: 880px; margin: 0 auto; display: grid; gap: 48px; }
+.col { max-width: 68ch; }
+h1, h2, h3 { font-family: var(--display); font-weight: 600; text-wrap: balance; margin: 0; line-height: 1.2; }
+h1 { font-size: clamp(28px, 5vw, 40px); }
+h2 { font-size: 24px; margin-bottom: 12px; }
+h3 { font-size: 17px; }
+p { margin: 0 0 12px; }
+.lede { color: var(--muted); font-size: 18px; margin-top: 12px; }
+code, .mono { font-family: var(--mono); font-size: .88em; }
+.eyebrow { font: 500 12px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
+
+.figure { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
+.scroll { overflow-x: auto; }
+.scroll svg { display: block; min-width: 760px; width: 100%; height: auto; }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 12px; font-size: 13px; color: var(--muted); }
+.legend span::before { content: ""; display: inline-block; width: 18px; height: 3px; border-radius: 2px; margin-right: 6px; vertical-align: middle; background: currentColor; }
+.legend .a { color: var(--audio); } .legend .c { color: var(--control); } .legend .m { color: var(--model); }
+.legend b { color: var(--fg); font-weight: 500; }
+
+/* SVG styling via tokens */
+.box { fill: var(--surface); stroke: var(--line); stroke-width: 1.5; }
+.zone { fill: var(--tint); stroke: var(--line); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.inner { fill: var(--tint); stroke: var(--line); }
+.t { fill: var(--fg); font: 600 15px var(--display); }
+.s { fill: var(--muted); font: 12px var(--body); }
+.k { fill: var(--fg); font: 12.5px var(--mono); }
+.n { font: 600 12px var(--mono); }
+.fa { stroke: var(--audio); fill: none; stroke-width: 2.5; }
+.fc { stroke: var(--control); fill: none; stroke-width: 2; stroke-dasharray: 6 4; }
+.fm { stroke: var(--model); fill: none; stroke-width: 2.5; }
+.la { fill: var(--audio); } .lc { fill: var(--control); } .lm { fill: var(--model); }
+
+ol.steps { list-style: none; padding: 0; margin: 0; display: grid; gap: 14px; counter-reset: s; }
+ol.steps li { counter-increment: s; display: grid; grid-template-columns: 32px minmax(0,1fr); gap: 12px; }
+ol.steps li::before { content: counter(s); font: 600 13px var(--mono); width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; border: 1.5px solid var(--line); background: var(--surface); }
+ol.steps b { font-weight: 600; }
+
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.item { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; min-width: 0; }
+.item h3 { margin-bottom: 6px; }
+.item p { margin: 0; font-size: 14.5px; color: var(--muted); }
+
+.tablewrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; min-width: 560px; font-size: 14.5px; }
+th, td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font: 500 12px var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+tr:last-child td { border-bottom: 0; }
+td:first-child { font-weight: 600; }
+
+.links { display: grid; gap: 10px; padding: 0; list-style: none; margin: 0; }
+.links a { color: var(--audio); font-weight: 500; }
+.links span { color: var(--muted); }
+a:focus-visible { outline: 2px solid var(--audio); outline-offset: 2px; }
+</style>
+
+<div class="wrap">
+  <header class="col">
+    <div class="eyebrow">Mia onboarding · architecture</div>
+    <h1>How Mia's call works</h1>
+    <p class="lede">What each piece does when you press Connect, and why there is a real-time media layer (LiveKit rooms over WebRTC) between your browser and the voice agent.</p>
+  </header>
+
+  <section>
+    <h2>The pieces</h2>
+    <div class="figure">
+      <div class="scroll">
+        <svg viewBox="0 0 1000 600" role="img" aria-labelledby="dtitle">
+          <title id="dtitle">Browser, token server, LiveKit Cloud (dispatch, room, inference), voice worker and avatar, with the flows between them</title>
+          <defs>
+            <marker id="ma" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--audio)"/></marker>
+            <marker id="mc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--control)"/></marker>
+            <marker id="mm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--model)"/></marker>
+          </defs>
+
+          <!-- token server -->
+          <rect class="box" x="20" y="30" width="200" height="72" rx="10"/>
+          <text class="t" x="36" y="60">Token server</text>
+          <text class="s" x="36" y="82">our fly.io app · server.py</text>
+
+          <!-- browser -->
+          <rect class="box" x="20" y="170" width="200" height="240" rx="10"/>
+          <text class="t" x="36" y="200">Browser</text>
+          <text class="s" x="36" y="220">test page · livekit-client</text>
+          <text class="k" x="36" y="256">🎙 mic track (up)</text>
+          <text class="k" x="36" y="284">🔊 Mia's voice (down)</text>
+          <text class="k" x="36" y="312">▶ face video (down)</text>
+          <text class="k" x="36" y="340">💬 transcript stream</text>
+          <text class="s" x="36" y="380">echo cancel · noise</text>
+          <text class="s" x="36" y="396">suppression · Opus codec</text>
+
+          <!-- avatar -->
+          <rect class="box" x="20" y="470" width="200" height="90" rx="10"/>
+          <text class="t" x="36" y="500">LemonSlice avatar</text>
+          <text class="s" x="36" y="522">their GPUs · joins the room</text>
+          <text class="s" x="36" y="540">as a participant</text>
+
+          <!-- LiveKit Cloud zone -->
+          <rect class="zone" x="300" y="20" width="330" height="560" rx="14"/>
+          <text class="s" x="316" y="44" style="font-weight:600;letter-spacing:.06em">LIVEKIT CLOUD</text>
+
+          <rect class="box" x="320" y="60" width="290" height="62" rx="10"/>
+          <text class="t" x="336" y="87">Agent dispatch</text>
+          <text class="s" x="336" y="107">picks a free worker for the room</text>
+
+          <rect class="box" x="320" y="170" width="290" height="240" rx="10"/>
+          <text class="t" x="336" y="200">Room (SFU media server)</text>
+          <text class="s" x="336" y="220">forwards tracks between participants</text>
+          <rect class="inner" x="336" y="238" width="258" height="28" rx="6"/><text class="k" x="348" y="257">you · mic</text>
+          <rect class="inner" x="336" y="274" width="258" height="28" rx="6"/><text class="k" x="348" y="293">agent · voice, attributes</text>
+          <rect class="inner" x="336" y="310" width="258" height="28" rx="6"/><text class="k" x="348" y="329">avatar · video + voice</text>
+          <rect class="inner" x="336" y="346" width="258" height="28" rx="6"/><text class="k" x="348" y="365">data · text streams, RPC</text>
+
+          <rect class="box" x="320" y="470" width="290" height="90" rx="10"/>
+          <text class="t" x="336" y="500">Inference gateway</text>
+          <text class="s" x="336" y="522">STT · LLM · TTS · turn detector</text>
+          <text class="s" x="336" y="540">routes to Deepgram, Google, Cartesia</text>
+
+          <!-- voice worker -->
+          <rect class="box" x="720" y="140" width="260" height="300" rx="10"/>
+          <text class="t" x="736" y="168">Voice worker</text>
+          <text class="s" x="736" y="186">agent.py · LiveKit Agents</text>
+          <rect class="inner" x="736" y="200" width="228" height="32" rx="6"/><text class="k" x="748" y="221">VAD · speech on/off</text>
+          <rect class="inner" x="736" y="240" width="228" height="32" rx="6"/><text class="k" x="748" y="261">STT · Flux</text>
+          <rect class="inner" x="736" y="280" width="228" height="32" rx="6"/><text class="k" x="748" y="301">Turn detector</text>
+          <rect class="inner" x="736" y="320" width="228" height="32" rx="6"/><text class="k" x="748" y="341">LLM · Gemini (or ADK)</text>
+          <rect class="inner" x="736" y="360" width="228" height="32" rx="6"/><text class="k" x="748" y="381">TTS · Cartesia</text>
+          <text class="s" x="736" y="418">+ interruptions, history, idle timer</text>
+
+          <!-- 1 browser -> token -->
+          <path class="fc" d="M120 168 V106" marker-end="url(#mc)"/>
+          <text class="n lc" x="128" y="142">1 token</text>
+
+          <!-- 2 browser <-> room -->
+          <path class="fa" d="M224 290 H316" marker-start="url(#ma)" marker-end="url(#ma)"/>
+          <text class="n la" x="236" y="280">2 WebRTC</text>
+
+          <!-- 3 room -> dispatch -->
+          <path class="fc" d="M465 168 V126" marker-end="url(#mc)"/>
+          <text class="n lc" x="473" y="152">3 dispatch</text>
+
+          <!-- 4 dispatch -> worker -->
+          <path class="fc" d="M614 91 H850 V136" marker-end="url(#mc)"/>
+          <text class="n lc" x="660" y="82">4 job offer</text>
+
+          <!-- 5 worker <-> room -->
+          <path class="fa" d="M614 290 H716" marker-start="url(#ma)" marker-end="url(#ma)"/>
+          <text class="n la" x="626" y="280">5 joins</text>
+
+          <!-- 6 worker <-> inference -->
+          <path class="fm" d="M850 444 V515 H614" marker-start="url(#mm)" marker-end="url(#mm)"/>
+          <text class="n lm" x="660" y="506">6 model calls</text>
+
+          <!-- 7 avatar <-> room -->
+          <path class="fa" d="M224 515 H270 V392 H316" marker-start="url(#ma)" marker-end="url(#ma)"/>
+          <text class="n la" x="232" y="460">7 face</text>
+        </svg>
+      </div>
+      <div class="legend">
+        <span class="a"><b>Media</b> · audio, video, data over WebRTC</span>
+        <span class="c"><b>Control</b> · tokens and job dispatch</span>
+        <span class="m"><b>Models</b> · streaming API calls</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="col">
+    <h2>What happens when you press Connect</h2>
+    <ol class="steps">
+      <li><div><b>Get a token.</b> The page asks our fly.io server for a signed token. It names a fresh room, and its room settings say "dispatch the <code>dating-onboarding</code> agent here", with the mode and whether to show a face.</div></li>
+      <li><div><b>Join the room over WebRTC.</b> The browser connects to LiveKit Cloud and publishes the mic. Everything Mia sends back (voice, face video, live transcript) comes down the same connection.</div></li>
+      <li><div><b>LiveKit dispatches the agent.</b> The new room needs an agent, so LiveKit picks a free worker.</div></li>
+      <li><div><b>The worker takes the job.</b> Workers keep an outbound connection open to LiveKit and wait for jobs. They never need a public address, so a worker can run on LiveKit's hosting, Cloud Run or a laptop.</div></li>
+      <li><div><b>The worker joins as a participant.</b> It subscribes to your mic track and publishes Mia's voice, exactly like a second person in a video call. It also sets attributes such as its state (listening, thinking, speaking), which the 3D page uses for expressions.</div></li>
+      <li><div><b>The voice loop runs inside the worker.</b> VAD hears speech, Flux transcribes it, the turn detector decides you're done, the LLM writes a reply, and Cartesia speaks it. Each model is a streaming call through the inference gateway.</div></li>
+      <li><div><b>The face joins too (diffusion page).</b> LemonSlice's renderer joins the same room. The worker sends Mia's audio to it, and it publishes video and audio together, already in sync. When you interrupt, the worker sends it a "clear" command over the room's RPC.</div></li>
+    </ol>
+  </section>
+
+  <section>
+    <div class="col">
+      <h2>What the real-time media layer is for</h2>
+      <p>The room is the part that carries live audio between people and the agent. A voice agent spends most of its time waiting on the network, so this layer is where a call feels instant or laggy. These are the jobs it takes off your hands:</p>
+    </div>
+    <div class="grid">
+      <div class="item"><h3>Low-latency transport</h3><p>WebRTC sends audio over UDP. A lost packet is skipped and concealed, instead of everything stalling until it is resent, as happens on TCP and WebSockets.</p></div>
+      <div class="item"><h3>Bad networks</h3><p>Jitter buffers smooth uneven arrival, the Opus codec adapts its bitrate, and connections recover when a phone switches between Wi-Fi and mobile data.</p></div>
+      <div class="item"><h3>Getting through firewalls</h3><p>ICE, STUN and TURN find a path out of home routers, office firewalls and carrier networks, with a relay fallback.</p></div>
+      <div class="item"><h3>Clean audio in the browser</h3><p>Echo cancellation stops Mia from hearing herself through your speakers. Noise suppression and gain control run before the audio leaves the device.</p></div>
+      <div class="item"><h3>Many participants</h3><p>You, the agent and the avatar are three participants in one room. The SFU forwards each track to whoever subscribes, so adding a face or a human supervisor needs no new plumbing.</p></div>
+      <div class="item"><h3>Audio and video in sync</h3><p>Tracks carry timestamps, so the browser lines up the avatar's lips with its voice.</p></div>
+      <div class="item"><h3>Data alongside media</h3><p>Live transcripts (text streams), commands such as "clear the avatar's buffer" (RPC) and agent state (attributes) travel on the same connection.</p></div>
+      <div class="item"><h3>Phone calls</h3><p>A SIP trunk turns a phone call into one more participant, so the same agent can answer a phone number without code changes.</p></div>
+    </div>
+  </section>
+
+  <section>
+    <div class="col">
+      <h2>Why not just a WebSocket?</h2>
+      <p>For a prototype, streaming raw audio over a WebSocket to your server works. It is what many speech APIs accept. The gaps appear with real users on real networks:</p>
+    </div>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>Concern</th><th>WebSocket + raw audio</th><th>LiveKit room (WebRTC)</th></tr></thead>
+        <tbody>
+          <tr><td>Packet loss</td><td>TCP resends and holds everything behind the gap, so audio stutters and lag builds up</td><td>Lost audio is concealed and playback keeps going</td></tr>
+          <tr><td>Playback</td><td>You build buffering, timing and resampling yourself</td><td>Jitter buffer and playout handled by the browser</td></tr>
+          <tr><td>Interrupting the agent</td><td>Audio already queued on the client keeps playing unless you build a flush protocol</td><td>The agent stops publishing, and very little is buffered downstream</td></tr>
+          <tr><td>Video avatar</td><td>A second stream you must keep in sync with the audio yourself</td><td>One more participant, synced by timestamps</td></tr>
+          <tr><td>Phone and mobile apps</td><td>Custom work for each one</td><td>SIP and native SDKs join the same room</td></tr>
+          <tr><td>Scaling</td><td>Your servers hold every audio connection</td><td>Media goes through LiveKit's servers; your worker only handles the agent</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="col">
+    <h2>Open source or hosted</h2>
+    <p>The LiveKit media server and the Agents framework are both open source, so you can run the whole stack yourself. LiveKit Cloud adds hosted media servers worldwide, agent hosting, the inference gateway and its hosted turn detector. Mia currently uses LiveKit Cloud for all of these except the token server, which runs on fly.io.</p>
+    <p>Bringing your own agent (for example a Google ADK agent) changes only one box: the LLM step inside the voice worker calls your agent instead of Gemini. Everything else in the diagram stays the same.</p>
+  </section>
+
+  <section class="col">
+    <h2>Read more</h2>
+    <ul class="links">
+      <li><a href="https://docs.livekit.io/intro/" target="_blank" rel="noopener">LiveKit docs: introduction</a> <span>· rooms, participants, tracks</span></li>
+      <li><a href="https://docs.livekit.io/agents/" target="_blank" rel="noopener">LiveKit Agents docs</a> <span>· workers, dispatch, the voice pipeline</span></li>
+      <li><a href="https://github.com/livekit/livekit" target="_blank" rel="noopener">livekit/livekit on GitHub</a> <span>· the open-source media server (SFU)</span></li>
+      <li><a href="https://github.com/livekit/agents" target="_blank" rel="noopener">livekit/agents on GitHub</a> <span>· the Agents framework source</span></li>
+      <li><a href="https://webrtcforthecurious.com/" target="_blank" rel="noopener">WebRTC for the Curious</a> <span>· free book on how WebRTC works under the hood</span></li>
+      <li><a href="https://developer.mozilla.org/en-US/docs/Web/API/WebRTC_API" target="_blank" rel="noopener">MDN: WebRTC API</a> <span>· the browser side</span></li>
+    </ul>
+  </section>
+</div>

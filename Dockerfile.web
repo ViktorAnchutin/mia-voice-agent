@@ -1,0 +1,10 @@
+# Test UI (server.py + web/) for fly.io. The agent itself uses ./Dockerfile on LiveKit Cloud.
+FROM python:3.12-slim
+WORKDIR /app
+RUN pip install --no-cache-dir "livekit-api>=1.0" aiohttp python-dotenv
+COPY server.py ./
+COPY web ./web
+COPY avatar/mia.png ./avatar/mia.png
+ENV HOST=0.0.0.0 PORT=8080
+EXPOSE 8080
+CMD ["python", "server.py"]
