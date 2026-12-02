@@ -24,9 +24,9 @@ body.has-planner #stage { height: min(420px, calc(100dvh - 48px)); }
 }
 
 /* ---- Setup: planner switch ---- */
-#plSetup { margin: -4px 0 16px; }
-#plSetup p { margin: 0 0 8px; font-weight: 600; font-size: 14px; }
-#plSetup p span { font-weight: 400; color: var(--muted); }
+#plSetup { display: inline-flex; align-items: center; gap: 6px; margin: -6px 0 14px; font-size: 12px; color: var(--muted); cursor: pointer; }
+#plSetup input { margin: 0; accent-color: var(--accent); }
+#plSetup span { opacity: .75; }
 .seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .seg label { display: block; padding: 9px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); cursor: pointer; }
 .seg label:has(input:checked) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
@@ -214,3 +214,6 @@ body.has-planner #stage { height: min(420px, calc(100dvh - 48px)); }
 .hi { cursor: pointer; border-radius: 6px; padding-left: 4px; margin-left: -4px; }
 .hi:hover { background: var(--pl-soft); }
 .hi.sel { background: var(--pl-soft); box-shadow: inset 2px 0 0 var(--accent); }
+
+/* debug mode off: hide the planner's badges and notes in the chat */
+body:not(.pl-debug) .pb, body:not(.pl-debug) .rs, body:not(.pl-debug) .sysrow { display: none !important; }

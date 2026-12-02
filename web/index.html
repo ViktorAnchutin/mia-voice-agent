@@ -127,14 +127,9 @@
     <div class="vlist" id="vlist"></div>
   </div>
 
-  <div id="plSetup">
-    <p>3. Interview planner <span>· a second model plans each turn; watch it live next to the chat</span></p>
-    <div class="seg">
-      <label><input type="radio" name="planner" value="on" /><b>On</b><span>Mia follows the planner's moves.</span></label>
-      <label><input type="radio" name="planner" value="shadow" /><b>Shadow</b><span>Planner runs and shows its moves; Mia ignores them.</span></label>
-      <label><input type="radio" name="planner" value="off" /><b>Off</b><span>Mia's single prompt, no planner.</span></label>
-    </div>
-  </div>
+  <label id="plSetup" class="pl-check" title="Show the interview planner's live panel and the plan badges in the chat">
+    <input type="checkbox" id="plDebug" /> Debug mode
+  </label>
 
   <div class="bar">
     <button id="btn">Connect</button>
@@ -244,19 +239,25 @@ function load3d(kind) {
 const bubbles = new Map(); // stream id -> element (live-updating transcription)
 
 function setStatus(text, live = false) { statusEl.textContent = text; statusEl.className = live ? 'live' : ''; }
-function lockModes(lock) { modes.classList.toggle('compact', lock); picker.hidden = lock; voicesEl.hidden = lock; plSetup.hidden = lock; }
+function lockModes(lock) { modes.classList.toggle('compact', lock); picker.hidden = lock; voicesEl.hidden = lock; }
 
 // Interview planner switch (saved per browser). The live panel (web/planner.js) shows the
 // planner's runs, moves and state, and how Mia followed each move, during the call.
 const plSetup = document.getElementById('plSetup');
 const plPanel = document.getElementById('planner');
 PlannerPanel.mount(plPanel);
-{ let saved = 'on'; try { saved = localStorage.getItem('mia.planner') || 'on'; } catch {}
-  document.querySelectorAll('input[name=planner]').forEach(r => {
-    r.checked = r.value === saved;
-    r.onchange = () => { try { localStorage.setItem('mia.planner', r.value); } catch {} };
-  }); }
-function chosenPlanner() { return document.querySelector('input[name=planner]:checked')?.value || 'off'; }
+// The planner always runs. Debug mode (off by default, saved per browser) shows its live
+// panel and the plan badges in the chat; it can be switched during a call.
+const plDebug = document.getElementById('plDebug');
+try { plDebug.checked = localStorage.getItem('mia.debug') === '1'; } catch {}
+function applyDebug() {
+  document.body.classList.toggle('pl-debug', plDebug.checked);
+  document.body.classList.toggle('has-planner', plDebug.checked && plStarted);
+  plPanel.hidden = !(plDebug.checked && plStarted);
+}
+let plStarted = false;
+plDebug.onchange = () => { try { localStorage.setItem('mia.debug', plDebug.checked ? '1' : '0'); } catch {} applyDebug(); };
+applyDebug();
 let lastMia = null; // the newest Mia bubble, for the move strip under it
 PlannerPanel.onReply = (_r, strip) => { (lastMia || log).appendChild(strip); logwrap.scrollTop = logwrap.scrollHeight; };
 PlannerPanel.onSystem = (row) => { log.appendChild(row); logwrap.scrollTop = logwrap.scrollHeight; };
@@ -291,10 +292,8 @@ async function connect(faceKind) {
   const mode = document.querySelector('input[name=mode]:checked').value;
   btn.disabled = true; lockModes(true); setStatus('Connecting…');
   log.innerHTML = ''; bubbles.clear(); lastMia = null; lastUser = null;
-  const planner = chosenPlanner();
-  document.body.classList.toggle('has-planner', planner !== 'off');
-  plPanel.hidden = planner === 'off';
-  if (planner !== 'off') { PlannerPanel.reset(planner, mode); PlannerPanel.start(); }
+  const planner = 'on';
+  PlannerPanel.reset(planner, mode); PlannerPanel.start(); plStarted = true; applyDebug();
   lat.reset();
   // Create the room and unlock audio *inside the click*: the face's audio only arrives
   // ~6 s later, and browsers (Safari especially) block sound that starts that long after
