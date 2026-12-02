@@ -1,0 +1,532 @@
+<title>Planner and Talker for Mia</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one reading column (~760px) with wide tables/diagram scrolling in their own boxes. */
+:root {
+  --bg: #f6f7f9; --surface: #ffffff; --fg: #18202b; --muted: #5a6574; --line: #dde2e9;
+  --accent: #c2365f; --accent-soft: #fbe9ef; --plan: #1f7a8c; --plan-soft: #e3f2f5; --user: #6b7280; --user-soft: #eef0f3;
+  --warn: #a15c00; --warn-soft: #fff3df;
+  --display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --body: "Inter", system-ui, -apple-system, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #12161d; --surface: #1a2029; --fg: #e8ecf2; --muted: #9aa5b4; --line: #2c3440;
+  --accent: #ef6f95; --accent-soft: #3a1f29; --plan: #5cc3d6; --plan-soft: #173239; --user: #a3acb9; --user-soft: #252c36;
+  --warn: #f0b259; --warn-soft: #33270f; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #12161d; --surface: #1a2029; --fg: #e8ecf2; --muted: #9aa5b4; --line: #2c3440;
+  --accent: #ef6f95; --accent-soft: #3a1f29; --plan: #5cc3d6; --plan-soft: #173239; --user: #a3acb9; --user-soft: #252c36;
+  --warn: #f0b259; --warn-soft: #33270f; color-scheme: dark }
+body { background: var(--bg); color: var(--fg); font: 16px/1.6 var(--body); }
+.wrap { max-width: 800px; margin: 0 auto; padding-block: 48px 80px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); display: grid; gap: 44px; }
+section { display: grid; gap: 14px; min-width: 0; }
+h1, h2, h3 { font-family: var(--display); text-wrap: balance; margin: 0; line-height: 1.2; }
+h1 { font-size: clamp(30px, 5vw, 42px); letter-spacing: -0.02em; }
+h2 { font-size: 24px; letter-spacing: -0.01em; }
+h3 { font-size: 17px; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font: 500 12px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 19px; color: var(--fg); }
+.muted { color: var(--muted); }
+code { font: 0.88em var(--mono); background: var(--user-soft); padding: 1px 5px; border-radius: 4px; }
+.rule { background: var(--accent-soft); border-left: 3px solid var(--accent); padding: 16px 18px; border-radius: 0 10px 10px 0; font-size: 17px; }
+.rule b { color: var(--accent); }
+.scroll { overflow-x: auto; min-width: 0; }
+table { border-collapse: collapse; width: 100%; font-size: 14.5px; }
+th, td { text-align: left; vertical-align: top; padding: 9px 12px; border-bottom: 1px solid var(--line); }
+th { font: 600 12px/1.3 var(--mono); text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+td:first-child { font-weight: 600; white-space: nowrap; }
+.tag { display: inline-block; font: 500 12px/1 var(--mono); padding: 4px 7px; border-radius: 999px; }
+.tag.lag { background: var(--plan-soft); color: var(--plan); }
+.tag.now { background: var(--accent-soft); color: var(--accent); }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 14px; }
+.diagram svg { display: block; min-width: 680px; width: 100%; height: auto; }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 13px; color: var(--muted); padding: 10px 4px 0; }
+.legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; background: var(--c); }
+.pipes { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
+.pipe { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 18px; display: grid; gap: 10px; align-content: start; min-width: 0; }
+.pipe .ctrl { font: 500 12px/1 var(--mono); color: var(--muted); }
+.pipe dl { margin: 0; display: grid; gap: 8px; font-size: 14px; }
+.pipe dt { font: 600 11.5px/1.2 var(--mono); text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.pipe dd { margin: 0; }
+.pipe .risk { background: var(--warn-soft); color: var(--warn); border-radius: 8px; padding: 8px 10px; font-size: 13.5px; }
+.meter { display: flex; gap: 3px; } .meter i { width: 18px; height: 6px; border-radius: 3px; background: var(--line); } .meter i.on { background: var(--plan); }
+ol.steps { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; counter-reset: s; }
+ol.steps li { counter-increment: s; display: grid; grid-template-columns: 34px 1fr; gap: 10px; align-items: start; }
+ol.steps li::before { content: counter(s); font: 600 14px/30px var(--display); text-align: center; width: 30px; height: 30px; border-radius: 50%; background: var(--plan-soft); color: var(--plan); }
+ol.steps b { display: block; }
+.evals { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+.evals div { border-top: 2px solid var(--plan); padding-top: 10px; font-size: 14.5px; min-width: 0; }
+.evals h3 { margin-bottom: 6px; }
+.evals ul { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+.caveat { border: 1px dashed var(--line); border-radius: 12px; padding: 14px 16px; font-size: 14.5px; color: var(--muted); }
+.sources { font-size: 13.5px; columns: 2 260px; column-gap: 28px; padding-left: 18px; margin: 0; }
+.sources li { break-inside: avoid; margin-bottom: 5px; }
+a { color: var(--plan); }
+.arch { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 20px; display: grid; gap: 16px; min-width: 0; }
+.arch h3 { font-size: 20px; }
+.flow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; }
+.flow .n { border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; background: var(--bg); white-space: nowrap; }
+.flow .n.p { border-color: var(--plan); color: var(--plan); background: var(--plan-soft); }
+.flow .n.k { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.flow .n.x { border-style: dashed; }
+.flow .a { color: var(--muted); font-family: var(--mono); }
+.flowlab { font: 600 11.5px/1 var(--mono); text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+ol.turn { margin: 0; padding-left: 20px; display: grid; gap: 6px; font-size: 14.5px; }
+ol.turn .ms { font: 500 12px var(--mono); color: var(--plan); }
+.pc { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.pc div { min-width: 0; font-size: 14.5px; }
+.pc h4 { margin: 0 0 6px; font: 600 13px var(--mono); text-transform: uppercase; letter-spacing: .05em; }
+.pc .pro h4 { color: var(--plan); } .pc .con h4 { color: var(--warn); }
+.pc ul { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+.yes { color: var(--plan); font-weight: 600; } .no { color: var(--warn); font-weight: 600; } .part { color: var(--muted); font-weight: 600; }
+.why { display: grid; gap: 12px; }
+.why div { display: grid; grid-template-columns: 30px 1fr; gap: 10px; font-size: 15px; }
+.why b.num { font: 600 15px/28px var(--display); width: 28px; height: 28px; text-align: center; border-radius: 50%; background: var(--warn-soft); color: var(--warn); }
+.stacks { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
+.stack { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; display: grid; gap: 6px; align-content: start; min-width: 0; }
+.stack h3 { margin-bottom: 4px; }
+.blk { border-radius: 7px; padding: 7px 10px; font-size: 13px; border: 1px solid var(--line); background: var(--bg); }
+.blk small { display: block; color: var(--muted); font-size: 11.5px; }
+.blk.c { border-color: var(--plan); background: var(--plan-soft); }
+.blk.m { border-color: var(--accent); background: var(--accent-soft); }
+.blk.g { border-style: dashed; }
+.keyrow { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 13px; color: var(--muted); }
+.keyrow span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; border: 1px solid var(--c); background: var(--b); }
+pre { margin: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; font: 13px/1.55 var(--mono); overflow-x: auto; }
+</style>
+
+<main class="wrap">
+  <header style="display:grid;gap:14px">
+    <div class="eyebrow">Mia · interview architecture · Dec 2026</div>
+    <h1>Planner and talker for a real-time voice interviewer</h1>
+    <p class="lede">How the industry splits "deciding what to ask" from "saying it", and how to wire your Kvale planner into the Cascade, Gemini Live and GPT-Live pipelines without making Mia slower.</p>
+  </header>
+
+  <section>
+    <div class="rule"><b>The one rule everyone converges on:</b> the talker never waits for the planner on an ordinary turn. The planner updates shared state in the background and the talker uses it on its next reply. Waiting is reserved for a few high-stakes moments, covered by a natural spoken bridge.</div>
+    <p>DeepMind's Talker-Reasoner, LiveKit's subagent delegation, Decagon Voice 3, Sierra's parallel supervisors and ElevenLabs' out-of-prompt transition checks all work this way. Parloa goes further and removes the routing LLM entirely because a blocking router costs "hundreds of milliseconds per handoff".</p>
+    <p>The numbers explain why. A voice turn has a budget of about 1.0–1.4 s end to end (Pipecat budgets ~1,293 ms, Twilio targets 1,115 ms), and the LLM's first token already takes 375–750 ms of it. A blocking planner call of a second or so nearly doubles the gap, and in voice "several seconds of silence can seem like a dropped connection" (LiveKit).</p>
+  </section>
+
+  <section>
+    <div class="eyebrow">How the timing works</div>
+    <h2>The planner runs one turn behind, refreshed while the user talks</h2>
+    <div class="diagram scroll">
+      <svg viewBox="0 0 760 250" role="img" aria-label="Timeline: the planner computes each move in the background after Mia replies and refreshes it on interim transcripts, so the move is ready before Mia's next reply.">
+        <style>
+          .lab{font:600 12px var(--mono);fill:var(--muted)} .t{font:500 11px var(--body);fill:var(--fg)} .ts{font:500 10.5px var(--body);fill:var(--muted)}
+          .u{fill:var(--user-soft);stroke:var(--user)} .k{fill:var(--accent-soft);stroke:var(--accent)} .p{fill:var(--plan-soft);stroke:var(--plan)} .ps{fill:var(--plan-soft);stroke:var(--plan);stroke-dasharray:3 2}
+          .ar{stroke:var(--plan);stroke-width:1.4;fill:none} .ah{fill:var(--plan)} .grid{stroke:var(--line)}
+        </style>
+        <line class="grid" x1="88" y1="65" x2="750" y2="65"/><line class="grid" x1="88" y1="125" x2="750" y2="125"/><line class="grid" x1="88" y1="185" x2="750" y2="185"/>
+        <text class="lab" x="8" y="49">User</text><text class="lab" x="8" y="109">Mia</text><text class="lab" x="8" y="104" dy="14" style="font-weight:400">(talker)</text><text class="lab" x="8" y="169">Planner</text>
+        <!-- turn 1 -->
+        <rect class="u" x="100" y="32" width="120" height="26" rx="5"/><text class="t" x="108" y="49">answer 1</text>
+        <rect class="k" x="230" y="92" width="70" height="26" rx="5"/><text class="t" x="238" y="109">reply 1</text>
+        <!-- turn 2 -->
+        <rect class="u" x="320" y="32" width="120" height="26" rx="5"/><text class="t" x="328" y="49">answer 2</text>
+        <rect class="k" x="450" y="92" width="70" height="26" rx="5"/><text class="t" x="458" y="109">reply 2</text>
+        <!-- turn 3 -->
+        <rect class="u" x="540" y="32" width="120" height="26" rx="5"/><text class="t" x="548" y="49">answer 3</text>
+        <rect class="k" x="670" y="92" width="70" height="26" rx="5"/><text class="t" x="678" y="109">reply 3</text>
+        <!-- planner runs -->
+        <rect class="p" x="300" y="152" width="90" height="26" rx="5"/><text class="t" x="308" y="169">move 2</text>
+        <rect class="ps" x="398" y="152" width="44" height="26" rx="5"/><text class="t" x="405" y="169">refresh</text>
+        <rect class="p" x="520" y="152" width="90" height="26" rx="5"/><text class="t" x="528" y="169">move 3</text>
+        <rect class="ps" x="618" y="152" width="44" height="26" rx="5"/><text class="t" x="625" y="169">refresh</text>
+        <!-- arrows: move ready before next reply -->
+        <path class="ar" d="M442 160 C 452 140, 452 130, 456 120"/><path class="ah" d="M452 121 l6 -6 l2 8 z"/>
+        <path class="ar" d="M662 160 C 672 140, 672 130, 676 120"/><path class="ah" d="M672 121 l6 -6 l2 8 z"/>
+        <path class="ar" d="M300 118 L 300 150" stroke-dasharray="2 3"/><path class="ar" d="M520 118 L 520 150" stroke-dasharray="2 3"/>
+        <text class="ts" x="100" y="212">Planner starts when Mia's reply is committed, sees the whole conversation plus its own state,</text>
+        <text class="ts" x="100" y="228">and has the user's entire next answer to finish. Interim transcripts trigger a quick refresh.</text>
+        <text class="ts" x="100" y="244">Mia snapshots the latest finished move when she starts replying, so her reply never waits.</text>
+      </svg>
+      <div class="legend"><span style="--c:var(--user)">User speech</span><span style="--c:var(--accent)">Mia speaking (talker)</span><span style="--c:var(--plan)">Planner call</span></div>
+    </div>
+    <p><b>Long interview answers make lag cheap.</b> Users talk for many seconds per turn, so a planner fed with interim transcripts is only a few seconds behind, not a whole turn. This is the voice version of "think while listening" research (SHANKS, LTS-VoiceAgent).</p>
+  </section>
+
+  <section>
+    <div class="eyebrow">The interview-specific catch</div>
+    <h2>Split the move: strategy can lag, the anchor cannot</h2>
+    <p>In a support bot a stale plan gives a slightly worse answer. In an empathetic interview it can push the next theme right after someone shares something painful. The most human part of your move, the anchor on the user's own words, comes from the sentence they just finished, which a background planner sees too late. So the move has two halves.</p>
+    <div class="scroll"><table>
+      <tr><th>Half</th><th>Fields</th><th>Depends on</th><th>Owner</th></tr>
+      <tr><td>Strategy</td><td><code>phase</code> <code>theme</code> <code>goal</code> <code>question_type</code> <code>depth</code> <code>ask_permission</code> <code>transition</code></td><td>Accumulated state: coverage, rapport, declined themes, last moves</td><td><span class="tag lag">planner, may lag</span></td></tr>
+      <tr><td>Realization</td><td><code>anchor</code> <code>acknowledge</code></td><td>The turn the user just finished</td><td><span class="tag now">talker, live</span></td></tr>
+    </table></div>
+    <p>The planner sends candidate anchors; the talker prompt says "acknowledge and anchor on the user's latest words, use the suggested anchor only if it still fits". Your existing <b>"gentler" override</b> becomes the formal safety valve: if the move says probe a new theme but the user just got upset, the talker downgrades to stay or silence.</p>
+    <p><b>When to block:</b> only at phase changes (briefing → warm-up → themes → debrief) and permission asks before sensitive themes. That is about 4–8 turns a session, the costliest ones to get wrong, and the ones where a bridge like "thanks for sharing that, give me a second" sounds natural.</p>
+  </section>
+
+  <section>
+    <div class="eyebrow">Per pipeline</div>
+    <h2>Same planner, three ways to inject it</h2>
+    <p>The planner is identical everywhere. What changes is how each pipeline lets you steer a live call. Steerability runs opposite to naturalness.</p>
+    <div class="pipes">
+      <article class="pipe">
+        <div class="ctrl">Steering control</div><div class="meter"><i class="on"></i><i class="on"></i><i class="on"></i></div>
+        <h3>Cascade</h3><p class="muted" style="font-size:13.5px">Flux → Gemini 3.5 Flash-Lite → Cartesia</p>
+        <dl>
+          <dt>Inject</dt><dd>Override <code>llm_node</code> to build base + phase snippet + question-type snippet + move on every reply. <code>update_instructions</code> on phase change.</dd>
+          <dt>Timing</dt><dd>Async one turn behind plus refresh on interim transcripts. Snapshot the move when the eager end-of-turn fires. Block only on predicted transitions, with a <code>say()</code> bridge.</dd>
+          <dt>Added latency</dt><dd>~0 ms normally; est. +0.5–1.5 s on blocking turns (not measured).</dd>
+        </dl>
+        <div class="risk">Changing the move after the eager end-of-turn throws away the preemptive draft (LiveKit issue #4219). Freeze it at that moment.</div>
+      </article>
+      <article class="pipe">
+        <div class="ctrl">Steering control</div><div class="meter"><i class="on"></i><i class="on"></i><i></i></div>
+        <h3>GPT-Live</h3><p class="muted" style="font-size:13.5px">OpenAI full-duplex via LiveKit</p>
+        <dl>
+          <dt>Inject</dt><dd>Instructions are frozen after start, so preload the whole snippet library in the startup prompt (16k tokens fits it). Each move goes as <code>append_thinking</code> ("know without saying"); <code>append_instructions</code> only at phase changes; <code>append_commentary</code> for consent and debrief lines.</dd>
+          <dt>Timing</dt><dd>Always async; the model decides its own turns, so it can't be made to wait.</dd>
+          <dt>Added latency</dt><dd>0 ms.</dd>
+        </dl>
+        <div class="risk">Standing rules can't be removed and moves are often a turn stale. Each append is capped at 500 tokens.</div>
+      </article>
+      <article class="pipe">
+        <div class="ctrl">Steering control</div><div class="meter"><i class="on"></i><i></i><i></i></div>
+        <h3>Gemini Live</h3><p class="muted" style="font-size:13.5px">Gemini 3.8 Live on the Gemini API</p>
+        <dl>
+          <dt>Inject</dt><dd>On the Gemini API (not Vertex), <code>update_instructions</code> lands as a <i>model-role</i> text turn. Put all snippets in the initial system prompt; send each move as a short tagged note: "[planner note, turn 14, not to be spoken, supersedes earlier notes]".</dd>
+          <dt>Timing</dt><dd>Async one turn behind. Transitions via <code>generate_reply(instructions=…)</code>.</dd>
+          <dt>Added latency</dt><dd>~0 ms normally; transitions unmeasured.</dd>
+        </dl>
+        <div class="risk">The note sits in context as Mia's "own words": test for leakage and pile-up. Fallback: Vertex supports real mid-session system updates.</div>
+      </article>
+    </div>
+    <pre>// GPT-Live, one move as append_thinking (names preloaded snippets instead of restating them)
+Move 14 · supersedes 13 · phase=themes · theme=C (life &amp; personality)
+goal: what a good weekend with a partner looks like · type=specifying · depth=medium
+candidate anchors: "I just want someone calm" · ack: complex, tiredness after a chaotic relationship</pre>
+  </section>
+
+  <section>
+    <div class="eyebrow">Why the live models are harder to steer</div>
+    <h2>A cascade is a series of fresh requests. A live model is one conversation running on someone else's server.</h2>
+    <p>In the cascade, every reply of Mia's is a brand-new text request that we assemble ourselves: we send the whole prompt and history each time, then turn the text into speech. GPT-Live and Gemini Live work differently. We open one long websocket session, stream raw audio in, and the provider's server keeps the conversation, decides when to answer, and speaks straight back in audio. We can only send the events the provider chose to support. Five concrete differences follow from that.</p>
+    <div class="why">
+      <div><b class="num">1</b><p><b>The provider holds the state, not us.</b> The instructions and history live in the server session (that is what makes it fast: nothing is re-sent, the model's cache stays warm). We can't rewrite the prompt per reply; we can only add to it in the ways the API allows.</p></div>
+      <div><b class="num">2</b><p><b>The instructions are fixed or only appendable.</b> GPT-Live rejects any change to instructions after start (<code>immutable_field_update</code>) and its history is read-only; steering is three append channels capped at 500 tokens each, and appends can't be removed. Gemini on the Gemini API has no way to replace the system instruction mid-call; LiveKit injects updates as a text turn in the <i>model's</i> role. Only Vertex AI with 3.8 can replace it.</p></div>
+      <div><b class="num">3</b><p><b>The model decides when to speak.</b> GPT-Live does its own turn-taking, always. Gemini uses its own voice detection by default. The reply can start before our planner has done anything, and there is no hook to make it wait.</p></div>
+      <div><b class="num">4</b><p><b>There's no text before the audio.</b> In the cascade, Mia's words exist as text before Cartesia speaks them, so we can check "one question only" or regenerate. A speech-to-speech model produces audio directly; its transcript arrives alongside the sound. We can only notice a bad reply after the user heard it and correct the next one.</p></div>
+      <div><b class="num">5</b><p><b>Model, voice and behaviour come as a bundle.</b> You can't swap in a stronger model for one turn, choose a Cartesia voice, or tune one stage. You get what the provider trained, including its own ideas about turn-taking and tone.</p></div>
+    </div>
+    <p class="muted">Providers accept these limits on purpose: one warm session with no re-sent history and no text step is what gets them natural, interruptible speech at low latency. Steering is the price.</p>
+    <div class="scroll"><table>
+      <tr><th>Control point</th><th>Cascade</th><th>GPT-Live</th><th>Gemini Live (Gemini API)</th></tr>
+      <tr><td>Rewrite prompt per reply</td><td class="yes">Yes, every reply</td><td class="no">No, startup only</td><td class="no">No, add-only</td></tr>
+      <tr><td>Remove stale guidance</td><td class="yes">Yes</td><td class="no">No</td><td class="part">Partly (history is editable)</td></tr>
+      <tr><td>Silent per-turn guidance</td><td class="yes">Move block in prompt</td><td class="yes"><code>append_thinking</code></td><td class="part">Model-role note (may leak)</td></tr>
+      <tr><td>Make a reply wait for the planner</td><td class="yes">Yes</td><td class="no">No</td><td class="part">Only with LiveKit turn detection</td></tr>
+      <tr><td>Check text before it's spoken</td><td class="yes">Yes</td><td class="no">No</td><td class="no">No</td></tr>
+      <tr><td>Live user transcript for planner</td><td class="yes">Flux interim</td><td class="yes">Transcript deltas</td><td class="yes">Input transcription chunks</td></tr>
+      <tr><td>Who decides turns</td><td>LiveKit + Flux</td><td>The model</td><td>Gemini (default) or LiveKit</td></tr>
+      <tr><td>Session length</td><td>Unlimited</td><td>Long, recycled by LiveKit</td><td>15 min audio, then resume</td></tr>
+    </table></div>
+  </section>
+
+  <section>
+    <div class="eyebrow">Architectures in detail</div>
+    <h2>Cascade</h2>
+    <div class="arch">
+      <div class="flowlab">Audio path</div>
+      <div class="flow"><span class="n">Mic</span><span class="a">→</span><span class="n">ai-coustics</span><span class="a">→</span><span class="n">Flux STT</span><span class="a">→</span><span class="n">turn detector</span><span class="a">→</span><span class="n k">llm_node: base + phase + type snippet + move</span><span class="a">→</span><span class="n k">Flash-Lite</span><span class="a">→</span><span class="n x">rule check</span><span class="a">→</span><span class="n">Cartesia</span><span class="a">→</span><span class="n">Speaker</span></div>
+      <div class="flowlab">Planner path</div>
+      <div class="flow"><span class="n">Flux interim text</span><span class="a">→</span><span class="n p">Planner runner (on pauses, ~35 words)</span><span class="a">→</span><span class="n p">Planner LLM</span><span class="a">→</span><span class="n p">Move + state store</span><span class="a">→</span><span class="n k">read by llm_node</span></div>
+      <div class="flowlab">One turn</div>
+      <ol class="turn">
+        <li><span class="ms">0–12 s</span> User talks. Flux streams interim text; the runner fires the planner at pauses. Each finished run replaces the stored move.</li>
+        <li><span class="ms">eager EOT</span> Flux says "probably done". LiveKit starts the reply early: <code>llm_node</code> snapshots the latest move and builds the prompt. One last planner run may start here too.</li>
+        <li><span class="ms">+0.3 s</span> First sentence of text. Optional cheap check (one question mark, no planner words); regenerate if it fails.</li>
+        <li><span class="ms">final EOT</span> Turn confirmed, Cartesia audio plays. If the stored state predicted a phase change, <code>on_user_turn_completed</code> instead plays a bridge line and waits for a fresh move.</li>
+        <li><span class="ms">after reply</span> Planner runs on the full exchange and updates coverage, rapport and recent moves.</li>
+      </ol>
+      <div class="pc">
+        <div class="pro"><h4>Pros</h4><ul><li>Full control of every reply</li><li>Text checkpoint before speech</li><li>Can block exactly where it matters</li><li>Pick each model and the voice</li><li>Easiest to test: replay text turns</li></ul></div>
+        <div class="con"><h4>Cons</h4><ul><li>Three models add up: ~1.0–1.3 s per turn</li><li>Less natural rhythm and backchannels</li><li>We own turn detection and its mistakes</li><li>Changing the move late wastes the early draft</li></ul></div>
+      </div>
+    </div>
+
+    <h2>GPT-Live</h2>
+    <div class="arch">
+      <div class="flowlab">Audio path</div>
+      <div class="flow"><span class="n">Mic</span><span class="a">→</span><span class="n k">GPT-Live session (listens and speaks at once, decides turns)</span><span class="a">→</span><span class="n">Speaker</span></div>
+      <div class="flowlab">Planner path</div>
+      <div class="flow"><span class="n">input transcript deltas</span><span class="a">→</span><span class="n p">Planner runner</span><span class="a">→</span><span class="n p">Planner LLM</span><span class="a">→</span><span class="n p">Move</span><span class="a">→</span><span class="n k">append_thinking</span></div>
+      <div class="flow"><span class="n p">Phase change</span><span class="a">→</span><span class="n k">append_instructions</span><span class="a"> · </span><span class="n p">Must-say line</span><span class="a">→</span><span class="n k">append_commentary</span><span class="a"> · </span><span class="n">output transcript</span><span class="a">→</span><span class="n x">rule check, logged</span></div>
+      <div class="flowlab">One turn</div>
+      <ol class="turn">
+        <li><span class="ms">start</span> Session opens with fixed instructions: base persona, all four phase snippets, all nine question-type snippets, the hard rules. Moves refer to them by name.</li>
+        <li><span class="ms">0–12 s</span> User talks. Transcript deltas reach the runner; each planner result goes in as <code>append_thinking</code>: silent, not spoken, doesn't interrupt.</li>
+        <li><span class="ms">~12 s</span> The model decides on its own that the turn is over and replies with whatever thinking it has received so far.</li>
+        <li><span class="ms">phase change</span> <code>append_instructions</code> with "from now on you are in the debrief…", sent while the user is speaking (it can cut into Mia's speech).</li>
+        <li><span class="ms">after reply</span> Output transcript is checked; a violation can only be corrected in the next thinking note.</li>
+      </ol>
+      <p class="muted" style="font-size:14px">GPT-Live also has built-in delegation: the voice model can hand a hard turn to a backend model and speak its answer. That is OpenAI's own talker/reasoner, but the voice model decides when to use it, so it doesn't replace a planner that steers every turn.</p>
+      <div class="pc">
+        <div class="pro"><h4>Pros</h4><ul><li>Most natural: true full duplex, real backchannels, handles interruptions</li><li>Zero added latency from the planner</li><li><code>append_thinking</code> is a purpose-built silent channel</li><li>16k startup prompt fits the whole snippet library</li></ul></div>
+        <div class="con"><h4>Cons</h4><ul><li>Can never wait for the planner</li><li>Appends pile up and can't be deleted</li><li>500 tokens per append</li><li>No check before speech</li><li>OpenAI voices only, one fixed model</li></ul></div>
+      </div>
+    </div>
+
+    <h2>Gemini Live</h2>
+    <div class="arch">
+      <div class="flowlab">Audio path (default: Gemini decides turns)</div>
+      <div class="flow"><span class="n">Mic</span><span class="a">→</span><span class="n">ai-coustics</span><span class="a">→</span><span class="n k">Gemini Live session (voice detection + reply)</span><span class="a">→</span><span class="n">Speaker</span></div>
+      <div class="flowlab">Planner path</div>
+      <div class="flow"><span class="n">input transcription chunks</span><span class="a">→</span><span class="n p">Planner runner</span><span class="a">→</span><span class="n p">Planner LLM</span><span class="a">→</span><span class="n p">Move</span><span class="a">→</span><span class="n k">update_instructions → model-role note</span></div>
+      <div class="flowlab">Option B: LiveKit decides turns (already in code as GEMINI_TURNS=livekit)</div>
+      <div class="flow"><span class="n">Mic</span><span class="a">→</span><span class="n">LiveKit VAD + turn detector</span><span class="a">→</span><span class="n k">generate_reply(instructions = move)</span><span class="a">→</span><span class="n k">Gemini</span><span class="a">→</span><span class="n">Speaker</span></div>
+      <div class="flowlab">One turn</div>
+      <ol class="turn">
+        <li><span class="ms">start</span> System instruction holds the base persona and all snippets. It can't be replaced later on the Gemini API.</li>
+        <li><span class="ms">0–12 s</span> Transcription chunks feed the runner. Each move is sent as a short note: "[planner note, turn 14, not to be spoken, supersedes earlier notes] …".</li>
+        <li><span class="ms">~12 s</span> Default: Gemini's own detection ends the turn and it replies using the notes so far. Option B: LiveKit ends the turn and we pass the fresh move straight into <code>generate_reply</code>, which works like a per-reply prompt but adds turn-detection time.</li>
+        <li><span class="ms">15 min</span> Audio sessions cap at 15 minutes and must resume. A planned reconnect at a phase boundary could carry a new system instruction (not yet verified).</li>
+      </ol>
+      <div class="pc">
+        <div class="pro"><h4>Pros</h4><ul><li>Speech-native, natural prosody</li><li>History is editable, so stale notes can be trimmed</li><li>Option B gives near-cascade control per reply</li><li>Same Google key and billing as the planner</li></ul></div>
+        <div class="con"><h4>Cons</h4><ul><li>Notes are injected as Mia's own words: may be spoken or confuse her</li><li>No real system-prompt update unless on Vertex</li><li>15-minute session cap</li><li>No check before speech</li><li>Option B costs latency, which removes part of the reason to use it</li></ul></div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="eyebrow">Where the move goes in the context</div>
+    <h2>State stays with the planner. Only the move reaches Mia, at the end of her context.</h2>
+    <p>Two different things travel here. The <b>planner state</b> (phase, rapport, coverage, tensions, declined topics, recent moves) is the planner's private memory: it lives in our agent process and is sent only to the planner. Mia never sees it. The <b>move</b> is the one thing that reaches Mia. Where it goes decides both how strongly she follows it and whether caching works.</p>
+    <p>Caching rule for all three: a provider can reuse work only for the part of the context that is <b>identical from the start</b>. Anything that changes every turn must go at the end, or it breaks the cache for everything after it.</p>
+    <div class="keyrow"><span style="--c:var(--plan);--b:var(--plan-soft)">Stable, cacheable prefix</span><span style="--c:var(--line);--b:var(--bg)">Grows each turn, stays cacheable</span><span style="--c:var(--accent);--b:var(--accent-soft)">The move: changes every turn</span></div>
+    <div class="stacks">
+      <div class="stack">
+        <h3>Cascade (Flash-Lite)</h3>
+        <div class="blk c">Base prompt + all phase snippets + all question-type snippets<small>Gemini <code>system_instruction</code>. Never changes during the call.</small></div>
+        <div class="blk">Conversation history<small>User and Mia turns, appended only.</small></div>
+        <div class="blk">User's latest turn</div>
+        <div class="blk m">Move block<small>Added in <code>llm_node</code> to this request's copy only. LiveKit sends a late system message as a positioned user-role note.</small></div>
+      </div>
+      <div class="stack">
+        <h3>GPT-Live</h3>
+        <div class="blk c">Startup instructions: base + all snippets<small>Fixed for the session (16k tokens max).</small></div>
+        <div class="blk">Live conversation, held on OpenAI's server</div>
+        <div class="blk m">Move 12 · <code>append_thinking</code></div>
+        <div class="blk">…more conversation…</div>
+        <div class="blk m">Move 13 · <code>append_thinking</code><small>Inserted at the moment it's sent. Old moves stay; each says "supersedes".</small></div>
+        <div class="blk g">Phase rules · <code>append_instructions</code><small>Standing rules, permanent.</small></div>
+      </div>
+      <div class="stack">
+        <h3>Gemini Live</h3>
+        <div class="blk c">System instruction: base + all snippets<small>Set at connect; fixed on the Gemini API.</small></div>
+        <div class="blk">Live conversation, held on Google's server</div>
+        <div class="blk m">[planner note, turn 12] · model-role text<small>Inserted where the conversation is when sent (<code>turn_complete=false</code>).</small></div>
+        <div class="blk">…more conversation…</div>
+        <div class="blk m">[planner note, turn 13, supersedes 12]</div>
+      </div>
+    </div>
+
+    <h3>Cascade: put the move last, in the request only</h3>
+    <ul style="margin:0;padding-left:20px;display:grid;gap:6px;max-width:68ch">
+      <li><b>How LiveKit builds the Gemini request</b> (checked in the installed 1.9 code): the first system message becomes Gemini's <code>system_instruction</code>. Any later system message keeps its position and is sent as a wrapped user-role note. So a system message added after the user's last turn lands exactly at the end.</li>
+      <li><b>Do it in <code>llm_node</code>, on a copy.</b> Add the move to the context copy for this one request, not to the saved chat history. Otherwise every old move piles up in history, and Mia reads 40 stale moves.</li>
+      <li><b>Don't use <code>update_instructions</code> or <code>generate_reply(instructions=…)</code> per turn.</b> Both change the system instruction (LiveKit merges per-call instructions into it), which is the very start of the request, so every turn would miss the cache. Use <code>update_instructions</code> at most at the 4 phase changes, or not at all if all phase snippets are preloaded.</li>
+      <li><b>What the cache gives:</b> Gemini's implicit caching reuses an identical prefix automatically and bills it at a discount, once the prefix passes a minimum size (around 1k tokens on Flash models; check the current minimum for 3.5 Flash-Lite). Our base prompt is about 1k tokens and history grows each turn, so most of each request is a repeat. The early reply (eager end-of-turn) and the final reply share the same prefix, so the second one is cheaper too. The speed gain on a prompt this size is small; the main win is cost.</li>
+      <li><b>Explicit cache option:</b> the LiveKit Google plugin accepts <code>cached_content</code> for a pre-built cache of the system prompt. Not needed at our size.</li>
+      <li><b>The planner is a separate request</b> with its own stable prefix: planner instructions + Kvale rules first, then the transcript, then its previous state and "decide the next move" at the end.</li>
+    </ul>
+
+    <h3>GPT-Live: the session is the cache; keep moves small</h3>
+    <ul style="margin:0;padding-left:20px;display:grid;gap:6px;max-width:68ch">
+      <li><b>No prompt is re-sent.</b> OpenAI keeps the session's context on its server and extends it as audio and appends arrive. There is nothing for us to order for caching except keeping the startup instructions fixed, which GPT-Live enforces anyway.</li>
+      <li><b>Where a move lands:</b> <code>append_thinking</code> is inserted into the running conversation at the moment we send it, after whatever has been said so far. That's naturally "at the end", which is where it works best.</li>
+      <li><b>The cost is accumulation.</b> Moves can't be deleted, and they don't show in LiveKit's chat history, so our planner keeps its own log. Keep each move around 60–100 tokens by naming preloaded snippets ("type=specifying") instead of re-explaining them: 40 turns × 80 tokens ≈ 3k tokens, which is fine.</li>
+      <li><b>Phase rules</b> via <code>append_instructions</code> are permanent and can interrupt Mia's speech, so send them only at phase changes, while the user is talking, and word them so the newest one wins.</li>
+    </ul>
+
+    <h3>Gemini Live: also server-held; notes arrive in Mia's own voice</h3>
+    <ul style="margin:0;padding-left:20px;display:grid;gap:6px;max-width:68ch">
+      <li><b>No prompt is re-sent here either.</b> Google holds the session; the system instruction is set at connect and is the stable start of the context.</li>
+      <li><b>Where a move lands:</b> LiveKit's <code>update_instructions</code> on the Gemini API sends the text as a <i>model-role</i> turn with <code>turn_complete=false</code>, inserted where the conversation currently is. It doesn't trigger a reply; Mia reads it next time she speaks. Because it's in her role, it can read as something she already said, so tag it clearly as an internal note.</li>
+      <li><b>Accumulation:</b> notes stay in context. LiveKit lets you edit Gemini's history, but removing items makes the plugin reconnect the session, so trimming is a reconnect, best done at a phase change (which you may need anyway for the 15-minute limit).</li>
+      <li><b>Option B</b> (LiveKit decides turns): <code>generate_reply(instructions=move)</code> sends the move with that one reply, at the end of the context, which avoids the pile-up.</li>
+    </ul>
+  </section>
+
+  <section>
+    <div class="eyebrow">As built · inputs and outputs</div>
+    <h2>What goes into and comes out of the planner and each talker</h2>
+    <div class="diagram scroll">
+      <svg viewBox="0 0 780 470" role="img" aria-label="Loop: transcripts and planner state go into the planner runner, which calls the planner model and produces a move and new state; the move goes to the Cascade talker as a note at the end of the request, or to GPT-Live as append_thinking; both talkers' transcripts feed back into the runner.">
+        <style>
+          .bx{fill:var(--surface);stroke:var(--line)} .bp{fill:var(--plan-soft);stroke:var(--plan)} .bk{fill:var(--accent-soft);stroke:var(--accent)}
+          .h{font:600 12.5px var(--body);fill:var(--fg)} .s{font:400 11px var(--body);fill:var(--muted)} .m{font:500 10.5px var(--mono);fill:var(--fg)}
+          .ln{stroke:var(--muted);stroke-width:1.3;fill:none} .lp{stroke:var(--plan);stroke-width:1.5;fill:none} .lk{stroke:var(--accent);stroke-width:1.5;fill:none}
+          .tip{fill:var(--muted)} .tipp{fill:var(--plan)} .tipk{fill:var(--accent)}
+        </style>
+        <!-- inputs -->
+        <text class="s" x="20" y="22">INPUTS TO THE PLANNER</text>
+        <rect class="bx" x="20" y="32" width="200" height="50" rx="8"/><text class="h" x="32" y="52">Committed transcript</text><text class="s" x="32" y="70">every User / Mia turn so far</text>
+        <rect class="bx" x="20" y="92" width="200" height="50" rx="8"/><text class="h" x="32" y="112">Partial user text</text><text class="s" x="32" y="130">what they're saying right now</text>
+        <rect class="bx" x="20" y="152" width="200" height="50" rx="8"/><text class="h" x="32" y="172">Previous planner state</text><text class="s" x="32" y="190">phase, rapport, coverage, facts</text>
+        <path class="ln" d="M220 57 H262"/><path class="ln" d="M220 117 H262"/><path class="ln" d="M220 177 H262"/>
+        <path class="tip" d="M262 53 l8 4 l-8 4z"/><path class="tip" d="M262 113 l8 4 l-8 4z"/><path class="tip" d="M262 173 l8 4 l-8 4z"/>
+        <!-- runner + planner -->
+        <rect class="bp" x="272" y="32" width="236" height="170" rx="10"/>
+        <text class="h" x="286" y="54">PlannerRunner</text>
+        <text class="s" x="286" y="72">runs at pauses, every ~35 words, after Mia</text>
+        <text class="s" x="286" y="88">newest result wins; old runs dropped</text>
+        <rect class="bx" x="286" y="100" width="208" height="88" rx="8"/>
+        <text class="h" x="298" y="120">Planner model</text>
+        <text class="s" x="298" y="138">Gemini 3.5 Flash-Lite, JSON out</text>
+        <text class="s" x="298" y="154">rules + guards in code</text>
+        <text class="s" x="298" y="170">~1.4–2.5 s per run</text>
+        <!-- outputs -->
+        <text class="s" x="560" y="22">OUTPUTS</text>
+        <path class="lp" d="M508 70 H552"/><path class="tipp" d="M552 66 l8 4 l-8 4z"/>
+        <rect class="bk" x="560" y="32" width="200" height="76" rx="8"/><text class="h" x="572" y="52">Move</text><text class="s" x="572" y="70">phase, theme, goal, question type,</text><text class="s" x="572" y="86">anchors, acknowledge, depth,</text><text class="s" x="572" y="100">permission, transition</text>
+        <path class="ln" d="M508 160 H552"/><path class="tip" d="M552 156 l8 4 l-8 4z"/>
+        <rect class="bx" x="560" y="128" width="200" height="74" rx="8"/><text class="h" x="572" y="148">New planner state</text><text class="s" x="572" y="166">kept by the runner, fed back</text><text class="s" x="572" y="182">next run; logged at call end.</text><text class="s" x="572" y="196">Mia never sees it.</text>
+        <!-- move to talkers -->
+        <path class="lk" d="M660 108 V236 H220 V256"/><path class="lk" d="M660 236 V256"/>
+        <path class="tipk" d="M216 256 l4 8 l4 -8z"/><path class="tipk" d="M656 256 l4 8 l4 -8z"/>
+        <text class="m" x="300" y="230">full note</text><text class="m" x="590" y="230">compact note</text>
+        <!-- cascade talker -->
+        <rect class="bx" x="20" y="266" width="360" height="150" rx="10"/>
+        <text class="h" x="34" y="288">Cascade talker (Flash-Lite)</text>
+        <text class="s" x="34" y="308">in: fixed system prompt (base + all snippets)</text>
+        <text class="s" x="34" y="324">in: chat history + the user's latest words</text>
+        <text class="s" x="34" y="340">in: move note, last item of this request only</text>
+        <text class="s" x="34" y="356">in: stale line if the move missed their newest words</text>
+        <text class="s" x="34" y="376">out: reply text → rule check → Cartesia → speech</text>
+        <text class="s" x="34" y="392">blocks ≤1.5 s with a bridge at phase changes</text>
+        <text class="s" x="34" y="408">ends the call after a close goodbye</text>
+        <!-- gpt-live talker -->
+        <rect class="bx" x="400" y="266" width="360" height="150" rx="10"/>
+        <text class="h" x="414" y="288">GPT-Live talker</text>
+        <text class="s" x="414" y="308">in: user audio (live)</text>
+        <text class="s" x="414" y="324">in: startup prompt (base + all snippets), fixed</text>
+        <text class="s" x="414" y="340">in: append_thinking per move (silent)</text>
+        <text class="s" x="414" y="356">in: append_instructions per phase; commentary</text>
+        <text class="s" x="414" y="376">out: speech + its transcript → rule check (log)</text>
+        <text class="s" x="414" y="392">never blocks; guesses only update thinking</text>
+        <text class="s" x="414" y="408">re-sends latest move after a reconnect</text>
+        <!-- feedback -->
+        <path class="ln" d="M200 416 V448 H120 V448" stroke-dasharray="3 3"/>
+        <path class="ln" d="M580 416 V448 H12 V57 H18" stroke-dasharray="3 3"/><path class="tip" d="M14 53 l8 4 l-8 4z"/>
+        <text class="s" x="230" y="462">transcripts (partial + final, user and Mia) flow back into the runner</text>
+      </svg>
+      <div class="legend"><span style="--c:var(--plan)">Planner side</span><span style="--c:var(--accent)">The move, going to Mia</span><span style="--c:var(--muted)">Data and feedback</span></div>
+    </div>
+
+    <div class="scroll"><table>
+      <tr><th>Piece</th><th>Input</th><th>Output</th></tr>
+      <tr><td>Planner</td><td>Planner rules first (stable, caches), then the transcript with any "still speaking" partial, then the previous state and "decide the next move"</td><td>JSON: move + updated state. Code then applies guards: phases only move forward, under 18 → close, no deep without high rapport, no two direct in a row</td></tr>
+      <tr><td>Runner</td><td>Transcript events from LiveKit (partial and final, user and Mia)</td><td>Latest move, current state, a notice to subscribers on each new move, and should-block / fresh-move answers</td></tr>
+      <tr><td>Cascade talker</td><td>Fixed system prompt, history, user's latest words, one move note at the end</td><td>Reply text spoken by Cartesia; rule violations logged</td></tr>
+      <tr><td>GPT-Live talker</td><td>User audio, fixed startup prompt, append_thinking / instructions / commentary</td><td>Speech and its transcript; rule violations logged</td></tr>
+    </table></div>
+    <pre>// Cascade: the note added after the user's last message (opening move)
+Private note for your next reply (follow it in your own words; never mention it):
+- Stage: Briefing: say who you are, that this is a relaxed chat of about ten minutes…
+- Aim of this turn: Greet them as Mia and give the short briefing…
+- Kind of turn: Introducing: open the topic with one broad, inviting question…
+- First acknowledge what they just said.
+- Depth: keep it light.
+
+// GPT-Live: the same move as append_thinking (names snippets from the startup prompt)
+Note for my next turn: [briefing] [introducing]. Aim: Greet them as Mia and give the short briefing… Keep it light.</pre>
+  </section>
+
+  <section>
+    <div class="eyebrow">As built · fragile spots</div>
+    <h2>Where we rely on LiveKit internals</h2>
+    <p>"Private" here means behaviour LiveKit doesn't document or promise to keep: underscore attributes, internal modules, or how the framework happens to work inside. It works on the version we have installed (1.9.0) but a LiveKit upgrade could break it without warning. <code>pyproject.toml</code> allows any version from 1.9.0 up, and only <code>uv.lock</code> holds us at 1.9.0.</p>
+    <div class="scroll"><table>
+      <tr><th>Where</th><th>What we rely on</th><th>If LiveKit changes it</th><th>Safer option</th></tr>
+      <tr><td>Both talkers</td><td>Writing <code>agent._instructions</code> to set the startup prompt before the call starts</td><td>Mia starts with the old single prompt while moves assume the new one</td><td>Pass the instructions to <code>OnboardingAgent(...)</code> in <code>agent.py</code></td></tr>
+      <tr><td>GPT-Live talker</td><td>Running the async <code>update_instructions</code> synchronously (<code>coro.send(None)</code>), because it doesn't wait on anything before the call starts</td><td>Raises; falls back to <code>_instructions</code> above</td><td>Same fix as above</td></tr>
+      <tr><td>Cascade talker</td><td>Replacing <code>agent.llm_node</code> and <code>agent.on_user_turn_completed</code> on the agent object; LiveKit happens to look them up on the instance</td><td>Our hooks silently stop running: no move notes, no blocking</td><td>Override them in an <code>OnboardingAgent</code> subclass, the documented way</td></tr>
+      <tr><td>Cascade talker</td><td>LiveKit's internal formatter turning a late system message into a user-role <code>&lt;instructions&gt;</code> note in place (<code>llm/_provider_format/utils.py</code>)</td><td>The note could be merged into the system prompt (breaks caching) or dropped</td><td>A test already checks this; keep it and re-run on upgrades</td></tr>
+      <tr><td>Cascade talker</td><td>How LiveKit decides to throw away an early draft (it compares transcripts and context); we add a note to force a redo after a block</td><td>A draft made with a stale move could be kept after blocking</td><td>Keep the test; check after upgrades</td></tr>
+      <tr><td>GPT-Live talker</td><td>Copying the wording of LiveKit's private <code>_ASK_INSTRUCTED</code> so the goodbye is said right away</td><td>Wording drifts; the goodbye may wait a turn</td><td>Low risk; review on upgrades</td></tr>
+      <tr><td>modes/duplex.py (older)</td><td>Imports the internal module <code>llm/_realtime/gpt_live</code> and overrides private methods for latency timing</td><td>Duplex mode fails to import or timing breaks</td><td>Pre-existing from the latency work</td></tr>
+      <tr><td>Our own code</td><td>Cascade talker reads the runner's private <code>_applied_key</code></td><td>Only breaks if we change the runner</td><td>Add a public <code>runner.planned_on(text)</code></td></tr>
+    </table></div>
+    <p><b>Update: fixed.</b> The first three rows and the <code>_applied_key</code> row are gone. <code>agent.py</code> now builds <code>OnboardingAgent</code> with the right instructions from the start, the cascade hooks are normal overrides in a <code>TalkerAgent</code> subclass, the runner has a public <code>planned_on()</code>, and the LiveKit packages are pinned to exactly 1.9.0. The remaining rows are accepted, and <code>tests/test_livekit_contract.py</code> fails first if a LiveKit upgrade changes any of them.</p>
+  </section>
+
+  <section>
+    <div class="eyebrow">Rollout</div>
+    <h2>Prove the planner on the cascade first</h2>
+    <ol class="steps">
+      <li><div><b>Baseline.</b> Log transcripts, per-turn latency and the extracted profile for all three modes on today's single prompt. Retell's advice holds: a single prompt is a real baseline the split has to beat.</div></li>
+      <li><div><b>Shadow planner.</b> Run the planner on live calls without injecting anything. Label its moves and freeze these transcripts as the planner test set.</div></li>
+      <li><div><b>Cascade on.</b> Split the talker prompt and inject through <code>llm_node</code>, strict one turn behind. Add interim refresh and transition blocking only if evals show staleness hurts.</div></li>
+      <li><div><b>GPT-Live.</b> Preloaded library plus <code>append_thinking</code>. Its channels were built for this, so it goes before Gemini.</div></li>
+      <li><div><b>Gemini Live.</b> Only after a leakage test of model-role notes passes; otherwise move that mode to Vertex.</div></li>
+      <li><div><b>Tune and compare.</b> Tune blocking thresholds, then a human-rated comparison of split vs single prompt per mode.</div></li>
+    </ol>
+  </section>
+
+  <section>
+    <div class="eyebrow">Evals</div>
+    <h2>Test the planner and talker separately, then together</h2>
+    <div class="evals">
+      <div><h3>Planner on frozen transcripts</h3><ul><li>Question-type agreement (kappa)</li><li>Phase-change timing error</li><li>Coverage accuracy</li><li>Re-asking a declined theme: must be 0</li><li>Moving on too early (LadderTeam's main failure)</li><li>Same type 3× in a row</li></ul></div>
+      <div><h3>Talker rule checks</h3><ul><li>One question per reply</li><li>Acknowledge before asking</li><li>Anchor matches the user's last turn</li><li>Override never harsher than the move</li><li>No planner words leak ("phase", "theme C", "move")</li></ul></div>
+      <div><h3>Simulated users</h3><ul><li>Personas: terse, over-sharer, tangential, upset mid-call, declines a theme</li><li>Turns to coverage, depth per theme</li><li>Stale-move rate, override rate</li><li>p50 / p95 latency, audio subset per mode</li></ul></div>
+      <div><h3>Human calibration</h3><ul><li>Label 50–100 conversations</li><li>Report judge F1, not accuracy</li><li>Swap positions to reduce judge bias</li><li>Commercial judges matched humans only 63–87%</li></ul></div>
+    </div>
+  </section>
+
+  <section>
+    <div class="eyebrow">Evidence</div>
+    <h2>What the industry and research show</h2>
+    <div class="scroll"><table>
+      <tr><th>Who</th><th>Pattern</th><th>Takeaway for Mia</th></tr>
+      <tr><td>DeepMind Talker-Reasoner (2024)</td><td>Talker answers from possibly stale shared belief; reasoner updates JSON state in background</td><td>Main failure is the "snap judgement" talker acting before state updates</td></tr>
+      <tr><td>LadderTeam (Aug 2026)</td><td>Interviewer + background judge picks next probing tactic each turn, drift guard</td><td>Closest analogue: 81% correct ladders on simulated users; failure = moving on too early, repetitive probing</td></tr>
+      <tr><td>ElevenLabs Workflows</td><td>Transition checks run outside the active prompt, in parallel</td><td>Vendor reports &lt;100 ms overhead</td></tr>
+      <tr><td>Sierra</td><td>10–15 models per turn, parallel supervisors that observe or intercept</td><td>Guardrails off the critical path (secondary source)</td></tr>
+      <tr><td>Parloa</td><td>Code decides which agents are eligible; no router LLM</td><td>Cheap deterministic gates beat an LLM hop</td></tr>
+      <tr><td>Decagon Voice 3 (Oct 2026)</td><td>Fast conversational model + stronger reasoner in parallel</td><td>State sharing and latency not published</td></tr>
+      <tr><td>OpenAI chat-supervisor demo</td><td>Realtime talker calls a text supervisor as a tool</td><td>~2 s between filler and answer: blocking is costly</td></tr>
+      <tr><td>Listen Labs / Outset</td><td>Fixed guide, 0–3 probes per question, model decides</td><td>Probes drive ~80% of the 4.8× depth gain (Verasight, n=3,160)</td></tr>
+    </table></div>
+    <div class="caveat"><b>Where the evidence is thin.</b> No published study compares a lagged planner against a blocking one on conversation quality. Sierra, Decagon, ElevenLabs and Parloa figures are vendor claims. No Gemini Flash-Lite planner latency was measured. GPT-Live's "decisions" delegation exists in LiveKit 1.9 code but is undocumented. No reviewed work implements Kvale's nine question types directly, so your own evals are the evidence base.</div>
+  </section>
+
+  <section>
+    <div class="eyebrow">Sources</div>
+    <ol class="sources">
+      <li><a href="https://arxiv.org/html/2410.08328v1">Talker-Reasoner, DeepMind</a></li>
+      <li><a href="https://arxiv.org/html/2608.17029v1">LadderTeam</a></li>
+      <li><a href="https://arxiv.org/html/2510.16156v1">AsyncVoice Agent</a></li>
+      <li><a href="https://arxiv.org/html/2510.05150">Chronological Thinking</a></li>
+      <li><a href="https://arxiv.org/abs/2601.19952">LTS-VoiceAgent</a></li>
+      <li><a href="https://arxiv.org/pdf/2311.00262">PPDPP dialogue planner</a></li>
+      <li><a href="https://docs.livekit.io/agents/logic/patterns/subagent-delegation/">LiveKit subagent delegation</a></li>
+      <li><a href="https://docs.livekit.io/agents/build/nodes/">LiveKit nodes and hooks</a></li>
+      <li><a href="https://github.com/livekit/agents/issues/4219">LiveKit issue #4219</a></li>
+      <li><a href="https://docs.livekit.io/agents/models/realtime/plugins/gpt-live/">LiveKit GPT-Live plugin</a></li>
+      <li><a href="https://developers.openai.com/api/docs/guides/live-delegation">OpenAI live delegation</a></li>
+      <li><a href="https://github.com/openai/openai-realtime-agents">openai-realtime-agents</a></li>
+      <li><a href="https://aistudio.google.com/docs/live-api/capabilities">Gemini Live capabilities</a></li>
+      <li><a href="https://firebase.google.com/docs/ai-logic/live-api/sessions?api=dev">Firebase AI Logic sessions</a></li>
+      <li><a href="https://elevenlabs.io/blog/unpacking-elevenagents-orchestration-engine">ElevenLabs orchestration</a></li>
+      <li><a href="https://www.parloa.com/labs/insights/multi-agent-architecture-for-voice/">Parloa multi-agent voice</a></li>
+      <li><a href="https://decagon.ai/blog/voice-3">Decagon Voice 3</a></li>
+      <li><a href="https://docs.retellai.com/build/choose-agent-type">Retell agent types</a></li>
+      <li><a href="https://www.verasight.io/reports/ai-moderated-interviews-vs-survey-open-ends">Verasight AI interviews</a></li>
+      <li><a href="https://voiceaiandvoiceagents.com/">Pipecat voice agents primer</a></li>
+      <li><a href="https://www.twilio.com/en-us/blog/developers/best-practices/guide-core-latency-ai-voice-agents">Twilio latency guide</a></li>
+      <li><a href="https://developers.deepgram.com/docs/flux/voice-agent-eager-eot">Deepgram eager end-of-turn</a></li>
+      <li><a href="https://arxiv.org/abs/2603.13686">τ-Voice benchmark</a></li>
+      <li><a href="https://arxiv.org/html/2511.04133v1">Testing the Testers</a></li>
+    </ol>
+  </section>
+</main>

@@ -86,3 +86,29 @@ def latency_report(user_m: dict, mia_m: dict, state_gap: float | None) -> dict |
         data["parts"] = [p for p in data["parts"] if p[0] != "STT"]  # = end-of-turn with Flux
         data["parts"].insert(1, ["after turn end", _r(max(e2e - eot, 0.0))])
     return data
+
+
+def planner_instructions(planner_mode: str) -> str | None:
+    """The agent's instructions for this planner mode, or None for agent.py's default
+    INSTRUCTIONS. "on": the talker's stable startup prompt (framework.startup_prompt())."""
+    if planner_mode != "on":
+        return None
+    from interview.framework import startup_prompt
+
+    return startup_prompt()
+
+
+def attach_planner(session: AgentSession, agent, runner, planner_mode: str) -> None:
+    """Interview planner hook, called by agent.py before session.start when the planner is
+    "shadow" or "on" (docs/interview-planner-spec.md section 4, Cascade).
+
+    shadow: nothing to do here; the runner (attached by agent.py) plans and logs moves.
+    on:     the agent (a TalkerAgent built with planner_instructions("on")) gets the cascade
+            talker, which puts the current move as a private note in every LLM request
+            (interview/talker_cascade.py).
+    """
+    if planner_mode != "on":
+        return
+    from interview.talker_cascade import attach
+
+    attach(session, agent, runner)

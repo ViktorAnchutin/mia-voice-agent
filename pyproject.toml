@@ -4,11 +4,16 @@ version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = [
     "httpx>=0.29.0",
-    "livekit-agents[silero,turn-detector]>=1.9.0",
+    "livekit-agents[silero,turn-detector]==1.9.0",
     "livekit-plugins-ai-coustics>=0.3.6",
-    "livekit-plugins-cartesia>=1.9.0",
-    "livekit-plugins-deepgram>=1.9.0",
-    "livekit-plugins-google>=1.9.0",
-    "livekit-plugins-lemonslice>=1.9.0",
+    "livekit-plugins-cartesia==1.9.0",
+    "livekit-plugins-deepgram==1.9.0",
+    "livekit-plugins-google==1.9.0",
+    "livekit-plugins-lemonslice==1.9.0",
     "python-dotenv>=1.2.4",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
 ]

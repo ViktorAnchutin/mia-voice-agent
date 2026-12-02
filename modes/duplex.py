@@ -32,6 +32,10 @@ from collections import deque
 import numpy as np
 from livekit import rtc
 from livekit.agents import AgentSession, inference, utils
+# Private LiveKit modules and overrides (accepted risk, latency timing only): the
+# _realtime.gpt_live import, and _Timing below overriding _handle_output_audio_delta /
+# _emit_delegation and replacing _bstream. tests/test_livekit_contract.py checks they still
+# exist, so a LiveKit upgrade fails there first.
 from livekit.agents.inference.realtime.gpt_live import DuplexSession
 from livekit.agents.llm._realtime.gpt_live import GPTLiveModel, GPTLiveSession
 
@@ -121,7 +125,8 @@ _clock = _AudioClock()
 
 
 class _Timing:
-    """Mixin for a GPT-Live session: feeds the audio clock and sends smaller input chunks."""
+    """Mixin for a GPT-Live session: feeds the audio clock and sends smaller input chunks.
+    Relies on GPTLiveSession internals (see the note at the imports)."""
 
     def __init__(self, model) -> None:
         super().__init__(model)
@@ -212,3 +217,27 @@ def build_session(avatar: bool) -> AgentSession:
             extra_kwargs={"responses_options": RESPONSES_OPTIONS},
         )
     return AgentSession(llm=model)
+
+
+def planner_instructions(planner_mode: str) -> str | None:
+    """The agent's instructions for this planner mode, or None for agent.py's default
+    INSTRUCTIONS. "on": the talker's stable startup prompt (framework.startup_prompt())."""
+    if planner_mode != "on":
+        return None
+    from interview.framework import startup_prompt
+
+    return startup_prompt()
+
+
+def attach_planner(session: AgentSession, agent, runner, planner_mode: str) -> None:
+    """Interview planner hook (docs/interview-planner-spec.md section 4, GPT-Live).
+
+    Called by agent.py before session.start, only when the planner is "shadow" or "on".
+    "on": the agent was built with planner_instructions("on") (GPT-Live fixes instructions at
+    session.start) and moves are injected with append_thinking / append_instructions /
+    append_commentary. "shadow": nothing is changed or injected; decisions are only logged.
+    """
+    from interview.talker_gptlive import attach
+
+    attach(session, agent, runner, planner_mode)
+    logger.info("gpt-live talker attached (planner=%s)", planner_mode)

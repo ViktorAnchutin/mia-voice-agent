@@ -4,6 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Mia Onboarding</title>
+<link rel="stylesheet" href="/planner.css" />
 <style>
   :root { --bg:#faf8f6; --fg:#1d1b1a; --muted:#77706a; --card:#fff; --line:#e7e1dc; --accent:#d6456b; --user:#f1ece8; --stage1:#fdeef2; --stage2:#f3eefb; }
   @media (prefers-color-scheme: dark) {
@@ -37,6 +38,7 @@
   button.stop { background:var(--fg); color:var(--bg); }
   button:disabled { opacity:.5; cursor:default; }
   button.ghost { background:none; color:var(--fg); border:1px solid var(--line); }
+  #mute.muted, #hold.held { background:var(--accent); color:#fff; border-color:var(--accent); }
   #status { color:var(--muted); font-size:13px; }
   #status.live::before { content:""; display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--accent); margin-right:6px; animation:p 1.2s infinite; }
   @keyframes p { 50% { opacity:.3; } }
@@ -102,8 +104,6 @@
   <div class="modes" id="modes">
     <label class="mode"><input type="radio" name="mode" value="pipeline" checked />
       <div><b>Pipeline — Flux STT → Gemini 3.5 Flash-Lite → Cartesia Sonic 3.6</b><span>Cascade with preemptive generation; most controllable.</span></div></label>
-    <label class="mode" data-mode="gemini" hidden><input type="radio" name="mode" value="gemini" />
-      <div><b>Realtime — Google Gemini 3.8 Live</b><span>Speech-to-speech; Gemini's own turn detection decides when you're done.</span></div></label>
     <label class="mode" data-mode="duplex" hidden><input type="radio" name="mode" value="duplex" />
       <div><b>Duplex — OpenAI GPT-Live</b><span>Full-duplex: listens while speaking, the model handles turn-taking itself.</span></div></label>
   </div>
@@ -127,8 +127,19 @@
     <div class="vlist" id="vlist"></div>
   </div>
 
+  <div id="plSetup">
+    <p>3. Interview planner <span>· a second model plans each turn; watch it live next to the chat</span></p>
+    <div class="seg">
+      <label><input type="radio" name="planner" value="on" /><b>On</b><span>Mia follows the planner's moves.</span></label>
+      <label><input type="radio" name="planner" value="shadow" /><b>Shadow</b><span>Planner runs and shows its moves; Mia ignores them.</span></label>
+      <label><input type="radio" name="planner" value="off" /><b>Off</b><span>Mia's single prompt, no planner.</span></label>
+    </div>
+  </div>
+
   <div class="bar">
     <button id="btn">Connect</button>
+    <button id="mute" class="ghost" hidden title="Mute or unmute your microphone (M)">Mute mic</button>
+    <button id="hold" class="ghost" hidden title="Pause the call for debugging: Mia stops, your mic is muted and the call won't hang up while idle (P)">Pause call</button>
     <button id="change" class="ghost" hidden>← Change setup</button>
     <button id="sound" hidden>Tap to hear Mia</button>
     <span id="status">Not connected</span>
@@ -138,6 +149,8 @@
 
   <div id="logwrap"><div id="log"></div></div>
  </section>
+
+ <aside id="planner" hidden></aside>
 
  <aside class="right">
   <div id="stage" hidden>
@@ -149,6 +162,7 @@
 </main>
 
 <script src="https://cdn.jsdelivr.net/npm/livekit-client@2.23.0/dist/livekit-client.umd.js"></script>
+<script src="/planner.js"></script>
 <script type="importmap">
 { "imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
@@ -230,7 +244,24 @@ function load3d(kind) {
 const bubbles = new Map(); // stream id -> element (live-updating transcription)
 
 function setStatus(text, live = false) { statusEl.textContent = text; statusEl.className = live ? 'live' : ''; }
-function lockModes(lock) { modes.classList.toggle('compact', lock); picker.hidden = lock; voicesEl.hidden = lock; }
+function lockModes(lock) { modes.classList.toggle('compact', lock); picker.hidden = lock; voicesEl.hidden = lock; plSetup.hidden = lock; }
+
+// Interview planner switch (saved per browser). The live panel (web/planner.js) shows the
+// planner's runs, moves and state, and how Mia followed each move, during the call.
+const plSetup = document.getElementById('plSetup');
+const plPanel = document.getElementById('planner');
+PlannerPanel.mount(plPanel);
+{ let saved = 'on'; try { saved = localStorage.getItem('mia.planner') || 'on'; } catch {}
+  document.querySelectorAll('input[name=planner]').forEach(r => {
+    r.checked = r.value === saved;
+    r.onchange = () => { try { localStorage.setItem('mia.planner', r.value); } catch {} };
+  }); }
+function chosenPlanner() { return document.querySelector('input[name=planner]:checked')?.value || 'off'; }
+let lastMia = null; // the newest Mia bubble, for the move strip under it
+PlannerPanel.onReply = (_r, strip) => { (lastMia || log).appendChild(strip); logwrap.scrollTop = logwrap.scrollHeight; };
+PlannerPanel.onSystem = (row) => { log.appendChild(row); logwrap.scrollTop = logwrap.scrollHeight; };
+let lastUser = null; // the newest bubble of yours, for the plan badge inside it
+PlannerPanel.onStart = (badge) => { (lastUser || log).appendChild(badge); };
 
 function bubble(id, who, isUser) {
   let el = bubbles.get(id);
@@ -259,7 +290,11 @@ picker.querySelectorAll('[data-face]').forEach(b => { b.onclick = () => {
 async function connect(faceKind) {
   const mode = document.querySelector('input[name=mode]:checked').value;
   btn.disabled = true; lockModes(true); setStatus('Connecting…');
-  log.innerHTML = ''; bubbles.clear();
+  log.innerHTML = ''; bubbles.clear(); lastMia = null; lastUser = null;
+  const planner = chosenPlanner();
+  document.body.classList.toggle('has-planner', planner !== 'off');
+  plPanel.hidden = planner === 'off';
+  if (planner !== 'off') { PlannerPanel.reset(planner, mode); PlannerPanel.start(); }
   lat.reset();
   // Create the room and unlock audio *inside the click*: the face's audio only arrives
   // ~6 s later, and browsers (Safari especially) block sound that starts that long after
@@ -286,7 +321,7 @@ async function connect(faceKind) {
     if (localCredit[faceKind]) document.getElementById('credit').innerHTML = localCredit[faceKind];
     stopSample();
     const voice = mode === 'pipeline' ? chosenVoice() : '';
-    const res = await fetch(`/token?mode=${mode}&avatar=${faceKind === 'video' ? 1 : 0}&voice=${encodeURIComponent(voice)}`);
+    const res = await fetch(`/token?mode=${mode}&avatar=${faceKind === 'video' ? 1 : 0}&voice=${encodeURIComponent(voice)}&planner=${planner}`);
     if (!res.ok) throw new Error(await res.text());
     const { url, token } = await res.json();
 
@@ -316,10 +351,14 @@ async function connect(faceKind) {
     room.registerTextStreamHandler('mia.latency', async (reader) => {
       lat.agent(JSON.parse(await reader.readAll()));
     });
+    room.registerTextStreamHandler('mia.planner', async (reader) => {
+      try { PlannerPanel.event(JSON.parse(await reader.readAll())); } catch (e) { console.warn('planner event', e); }
+    });
     room.registerTextStreamHandler('lk.transcription', async (reader, info) => {
       const isUser = info.identity === room.localParticipant.identity;
       const segId = reader.info.attributes?.['lk.segment_id'] || reader.info.id;
       const el = bubble(segId, isUser ? 'You' : 'Mia', isUser);
+      if (!isUser) lastMia = el.parentElement; else lastUser = el.parentElement;
       let text = '';
       try {
         for await (const chunk of reader) {
@@ -334,6 +373,7 @@ async function connect(faceKind) {
 
     await room.connect(url, token);
     await room.localParticipant.publishTrack(mic);
+    liveMic = mic; setMuted(false); muteBtn.hidden = false; holdBtn.hidden = false;
     setStatus('Waiting for Mia to join…', true);
     btn.textContent = 'Disconnect'; btn.className = 'stop'; btn.disabled = false; changeBtn.hidden = false;
   } catch (e) {
@@ -391,7 +431,46 @@ const lat = (() => {
   };
 })();
 
+// Mute: stops sending your audio (Mia and the planner hear nothing) without leaving the call.
+const muteBtn = document.getElementById('mute');
+let liveMic = null;
+function setMuted(on) {
+  muteBtn.classList.toggle('muted', on);
+  muteBtn.textContent = on ? 'Unmute mic' : 'Mute mic';
+  if (room) setStatus(on ? 'Your mic is muted' : `Talking to Mia`, !on);
+}
+muteBtn.onclick = async () => {
+  if (!liveMic) return;
+  const on = !liveMic.isMuted;
+  if (on) await liveMic.mute(); else await liveMic.unmute();
+  setMuted(on);
+};
+// Pause (for debugging): Mia stops talking, the mic is muted, and the agent's idle hang-up
+// waits until you resume. Sent to the agent on topic "mia.control".
+const holdBtn = document.getElementById('hold');
+let held = false, mutedBeforeHold = false;
+holdBtn.onclick = async () => {
+  if (!room || !liveMic) return;
+  held = !held;
+  if (held) { mutedBeforeHold = liveMic.isMuted; if (!liveMic.isMuted) await liveMic.mute(); }
+  else if (!mutedBeforeHold) await liveMic.unmute();
+  try { await room.localParticipant.sendText(JSON.stringify({ hold: held }), { topic: 'mia.control' }); }
+  catch (err) { console.warn('pause not sent', err); }
+  holdBtn.classList.toggle('held', held);
+  holdBtn.textContent = held ? 'Resume call' : 'Pause call';
+  muteBtn.disabled = held;
+  if (held) setStatus('Call paused: Mia is waiting, take your time', false); else setMuted(liveMic.isMuted);
+};
+document.addEventListener('keydown', (e) => {
+  if (e.metaKey || e.ctrlKey || e.altKey || !liveMic || /input|textarea|select/i.test(document.activeElement?.tagName || '')) return;
+  if ((e.key === 'm' || e.key === 'M') && !muteBtn.hidden && !held) { e.preventDefault(); muteBtn.click(); }
+  if ((e.key === 'p' || e.key === 'P') && !holdBtn.hidden) { e.preventDefault(); holdBtn.click(); }
+});
+
 function cleanup() {
+  liveMic = null; muteBtn.hidden = true; muteBtn.classList.remove('muted'); muteBtn.textContent = 'Mute mic'; muteBtn.disabled = false;
+  held = false; holdBtn.hidden = true; holdBtn.classList.remove('held'); holdBtn.textContent = 'Pause call';
+  PlannerPanel.stop(); // the panel stays up after the call, for review, until the next Connect
   soundBtn.hidden = true; changeBtn.hidden = true;
   face3d?.reset();
   video.srcObject = null; stage.classList.remove('live'); stage.hidden = true;

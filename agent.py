@@ -18,7 +18,6 @@ from pathlib import Path
 from dotenv import load_dotenv
 from livekit import agents
 from livekit.agents import (
-    Agent,
     AgentServer,
     AgentSession,
     ConversationItemAddedEvent,
@@ -29,6 +28,8 @@ from livekit.agents import (
 from livekit.plugins import ai_coustics, lemonslice
 from PIL import Image
 
+from interview import planner_mode_for
+from interview.livekit_glue import TalkerAgent
 from modes import MODES
 from modes.common import default_latency_report
 
@@ -114,9 +115,12 @@ relationship goal before the debrief.
 """
 
 
-class OnboardingAgent(Agent):
-    def __init__(self) -> None:
-        super().__init__(instructions=INSTRUCTIONS)
+class OnboardingAgent(TalkerAgent):
+    """Mia. With no talker attached (planner off/shadow, or a mode without a cascade talker)
+    TalkerAgent's nodes are plain LiveKit Agent behaviour."""
+
+    def __init__(self, instructions: str = INSTRUCTIONS) -> None:
+        super().__init__(instructions=instructions)
 
     async def on_enter(self) -> None:
         await self.session.generate_reply(
@@ -142,10 +146,82 @@ def mode_for_job(ctx: agents.JobContext) -> str:
     return mode if mode in MODES else VOICE_MODE
 
 
+def planner_mode_for_job(ctx: agents.JobContext) -> str:
+    """"off" | "shadow" | "on" for this call; "off" if the planner has no Gemini key."""
+    planner_mode = planner_mode_for(job_meta(ctx))
+    if planner_mode != "off" and not (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")):
+        logger.warning("planner=%s needs GEMINI_API_KEY; running with planner off", planner_mode)
+        planner_mode = "off"
+    return planner_mode
+
+
+def build_agent(mode: str, planner_mode: str) -> OnboardingAgent:
+    """Mia's agent. A mode whose talker needs its own fixed prompt (pipeline and duplex with
+    the planner "on") says so through planner_instructions(); otherwise INSTRUCTIONS."""
+    fn = getattr(MODES[mode], "planner_instructions", None)
+    instructions = fn(planner_mode) if fn is not None else None
+    return OnboardingAgent(instructions) if instructions else OnboardingAgent()
+
+
 def build_session(mode: str, avatar: bool = False, voice: str | None = None) -> AgentSession:
     if voice and mode == "pipeline":  # only the cascade has a pickable voice (Cartesia)
         return MODES[mode].build_session(avatar, voice=voice)
     return MODES[mode].build_session(avatar)
+
+
+def stream_planner(ctx: agents.JobContext, runner, mode: str, planner_mode: str) -> None:
+    """Send every planner event (runs, moves with the full state, what the talker did with
+    them) to the page on topic "mia.planner", one JSON object per message, in order. The test
+    page draws them live; nothing here affects the call."""
+    queue: asyncio.Queue = asyncio.Queue()
+
+    def hello() -> dict:
+        from interview.framework import QUESTION_TYPES, REQUIRED_FACTS, THEMES
+
+        return {
+            "kind": "hello",
+            "mode": mode,
+            "planner": planner_mode,
+            "model": runner.planner.model,
+            "themes": {k: v["name"] for k, v in THEMES.items()},
+            "types": QUESTION_TYPES,
+            "required": list(REQUIRED_FACTS),
+            "gen": runner.generation,
+            "move": runner.latest_move().to_dict(),
+            "state": runner.state.to_dict(),
+            "missing": runner.state.missing_required(),
+            "t": runner.elapsed(),
+        }
+
+    def on_event(kind: str, data: dict) -> None:
+        queue.put_nowait({"kind": kind, **data})
+
+    async def sender() -> None:
+        while True:
+            msg = await queue.get()
+            while not ctx.room.isconnected():  # events from before the room connected wait
+                await asyncio.sleep(0.2)
+            payload = hello() if msg == "hello" else msg  # hello is built fresh when sent
+            try:
+                await ctx.room.local_participant.send_text(
+                    json.dumps(payload, ensure_ascii=False), topic="mia.planner"
+                )
+            except Exception as e:
+                logger.debug("planner stream send failed: %s", e)
+
+    runner.observe(on_event)
+    task = asyncio.create_task(sender())
+
+    # The page may join after the first events; say hello again whenever someone joins.
+    @ctx.room.on("participant_connected")
+    def _joined(_p) -> None:
+        queue.put_nowait("hello")
+
+    async def stop() -> None:
+        task.cancel()
+
+    ctx.add_shutdown_callback(stop)
+    queue.put_nowait("hello")
 
 
 server = AgentServer()
@@ -154,6 +230,9 @@ server = AgentServer()
 @server.rtc_session(agent_name=AGENT_NAME)
 async def entrypoint(ctx: agents.JobContext):
     mode = mode_for_job(ctx)
+    # Interview planner (interview/, docs/interview-planner-spec.md). "off" (default) leaves
+    # everything as it was; "shadow" runs it and only logs moves; "on" lets the mode inject.
+    planner_mode = planner_mode_for_job(ctx)
     voice = job_meta(ctx).get("voice")
     voice = voice if isinstance(voice, str) else None
     use_avatar = bool(LEMONSLICE_KEY) and job_meta(ctx).get("avatar", True) is not False
@@ -196,7 +275,25 @@ async def entrypoint(ctx: agents.JobContext):
 
     transcript: list[str] = []
 
-    agent = OnboardingAgent()
+    agent = build_agent(mode, planner_mode)
+
+    runner = None
+    if planner_mode != "off":
+        from interview.livekit_glue import attach_to_session
+        from interview.planner import Planner
+        from interview.runner import PlannerRunner
+
+        # Starts on the briefing move (state.opening_move); Mia's greeting reaches the
+        # runner through the session's conversation items and triggers the first run.
+        runner = PlannerRunner(Planner())
+        attach_to_session(session, runner)
+        attach_planner = getattr(MODES[mode], "attach_planner", None)
+        if attach_planner is not None:
+            attach_planner(session, agent, runner, planner_mode)
+        elif planner_mode == "on":
+            logger.warning("mode %s has no attach_planner; planner moves are only logged", mode)
+        logger.info("planner %s (model %s)", planner_mode, runner.planner.model)
+        stream_planner(ctx, runner, mode, planner_mode)
 
     # Latency per reply, sent to the page on topic "mia.latency". Each mode decides what to
     # report (modes/common.py default_latency_report, or the mode's own latency_report).
@@ -261,11 +358,34 @@ async def entrypoint(ctx: agents.JobContext):
                 use_avatar,
             )
 
+    # Pause (debugging): the page sends {"hold": true|false} on topic "mia.control". While held,
+    # Mia stops talking and the idle cutoff waits; the page also mutes the mic.
+    held = {"on": False}
+
+    async def _on_control(reader, _participant) -> None:
+        try:
+            msg = json.loads(await reader.read_all())
+        except Exception:
+            return
+        if "hold" in msg:
+            held["on"] = bool(msg["hold"])
+            last_activity["t"] = time.time()
+            logger.info("call %s by the user", "paused" if held["on"] else "resumed")
+            if held["on"]:
+                try:
+                    session.interrupt(force=True)
+                except Exception:
+                    pass
+
+    ctx.room.register_text_stream_handler(
+        "mia.control", lambda reader, who: asyncio.create_task(_on_control(reader, who))
+    )
+
     async def idle_watchdog() -> None:
         while True:
             await asyncio.sleep(2)
             talking = session.user_state == "speaking" or session.agent_state == "speaking"
-            if talking:
+            if talking or held["on"]:
                 last_activity["t"] = time.time()
             elif time.time() - last_activity["t"] > IDLE_TIMEOUT:
                 logger.info("no one spoke for %ss, ending the call", IDLE_TIMEOUT)
@@ -274,6 +394,11 @@ async def entrypoint(ctx: agents.JobContext):
 
     async def on_shutdown() -> None:
         logger.info("TRANSCRIPT:\n%s", "\n".join(transcript))
+        if runner is not None:
+            await runner.aclose()
+            logging.getLogger("onboarding.planner").info(
+                "PLANNER SESSION: %s", json.dumps(runner.session_log(), ensure_ascii=False)
+            )
         try:  # if the user just closed the tab, make sure the avatar leaves too
             await ctx.delete_room()
         except Exception:

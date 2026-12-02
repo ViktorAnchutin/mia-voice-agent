@@ -55,6 +55,15 @@ async def face_rive_pic(_: web.Request) -> web.FileResponse:
     return web.FileResponse(WEB / "face-rive.jpg")
 
 
+# Live planner panel (web/planner.js + planner.css), shown during calls with the planner on.
+async def planner_js(_: web.Request) -> web.FileResponse:
+    return web.FileResponse(WEB / "planner.js", headers={"Content-Type": "text/javascript"})
+
+
+async def planner_css(_: web.Request) -> web.FileResponse:
+    return web.FileResponse(WEB / "planner.css", headers={"Content-Type": "text/css"})
+
+
 async def avatar(_: web.Request) -> web.FileResponse:
     return web.FileResponse(AVATAR)
 
@@ -111,6 +120,11 @@ async def token(req: web.Request) -> web.Response:
     if voice and voice not in voice_ids():
         raise web.HTTPBadRequest(text="unknown voice")
     meta = {"mode": mode, "avatar": show_face, "voice": voice}
+    planner = req.query.get("planner")  # interview planner: off | shadow | on (agent default if absent)
+    if planner:
+        if planner not in ("off", "shadow", "on"):
+            raise web.HTTPBadRequest(text="planner must be off, shadow or on")
+        meta["planner"] = planner
     room = f"onboarding-{mode}-{uuid.uuid4().hex[:6]}"
     identity = f"user-{uuid.uuid4().hex[:6]}"
     jwt = (
@@ -161,6 +175,8 @@ app.add_routes(
         web.get("/voices/index.json", voices_index),
         web.get("/voices/{id}.mp3", voice_sample),
         web.get("/avatar.png", avatar),
+        web.get("/planner.js", planner_js),
+        web.get("/planner.css", planner_css),
         web.get("/face3d.js", face3d_js),
         web.get("/face-3d.jpg", face3d_pic),
         web.get("/poses/index.json", poses_index),
