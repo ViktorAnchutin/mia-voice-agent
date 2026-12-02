@@ -142,7 +142,9 @@ def mode_for_job(ctx: agents.JobContext) -> str:
     return mode if mode in MODES else VOICE_MODE
 
 
-def build_session(mode: str, avatar: bool = False) -> AgentSession:
+def build_session(mode: str, avatar: bool = False, voice: str | None = None) -> AgentSession:
+    if voice and mode == "pipeline":  # only the cascade has a pickable voice (Cartesia)
+        return MODES[mode].build_session(avatar, voice=voice)
     return MODES[mode].build_session(avatar)
 
 
@@ -152,8 +154,10 @@ server = AgentServer()
 @server.rtc_session(agent_name=AGENT_NAME)
 async def entrypoint(ctx: agents.JobContext):
     mode = mode_for_job(ctx)
+    voice = job_meta(ctx).get("voice")
+    voice = voice if isinstance(voice, str) else None
     use_avatar = bool(LEMONSLICE_KEY) and job_meta(ctx).get("avatar", True) is not False
-    session = build_session(mode, avatar=use_avatar)
+    session = build_session(mode, avatar=use_avatar, voice=voice)
 
     audio_input = (
         room_io.AudioInputOptions()
@@ -188,7 +192,7 @@ async def entrypoint(ctx: agents.JobContext):
             logger.exception("avatar failed to start; continuing voice-only")
             await session.aclose()
             use_avatar = False
-            session = build_session(mode, avatar=False)
+            session = build_session(mode, avatar=False, voice=voice)
 
     transcript: list[str] = []
 

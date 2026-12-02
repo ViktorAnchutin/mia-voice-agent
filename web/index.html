@@ -61,20 +61,35 @@
   #stage.ready #placeholder { opacity:0; }
   #credit { position:absolute; left:10px; bottom:8px; font-size:10px; color:var(--muted); opacity:.7; }
   #credit a { color:inherit; }
-  /* Face picker, shown after Connect */
-  #picker { margin:-4px 0 20px; }
+  /* Voice picker (pipeline only) */
+  #voices { margin:-4px 0 16px; }
+  #picker[hidden], #voices[hidden] { display:none; }
+  #vnote { display:none; font-weight:400; color:var(--muted); }
+  #voices.off #vnote { display:inline; }
+  #voices.off .vlist { opacity:.5; pointer-events:none; }
+  #voices p { margin:0 0 8px; font-weight:600; font-size:14px; }
+  .vlist { display:grid; grid-template-columns:repeat(auto-fill, minmax(165px, 1fr)); gap:8px; }
+  .voice { display:flex; gap:8px; align-items:center; padding:8px 10px; border:1px solid var(--line); border-radius:12px; background:var(--card); cursor:pointer; }
+  .voice:has(input:checked) { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent); }
+  .voice input { display:none; }
+  .voice div { flex:1; min-width:0; }
+  .voice b { display:block; font-size:14px; }
+  .voice span { color:var(--muted); font-size:12px; }
+  .voice button { flex:none; width:30px; height:30px; padding:0; border-radius:50%; font-size:11px; line-height:30px; }
+  .voice button.playing { background:var(--fg); color:var(--bg); }
+  /* Face picker */
+  #picker { margin:0 0 16px; }
   #picker p { margin:0 0 10px; font-weight:600; }
   .faces { display:grid; grid-template-columns:repeat(4, minmax(0, 150px)); gap:10px; }
   .faces button { display:flex; flex-direction:column; gap:2px; padding:0 0 10px; border-radius:14px; background:var(--card);
                   color:var(--fg); border:1px solid var(--line); text-align:left; overflow:hidden; font-weight:400; }
-  .faces button:hover { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent); }
+  .faces button:hover, .faces button.sel { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent); }
   .faces .pic { width:100%; aspect-ratio:368/460; object-fit:cover; object-position:top; display:block; margin-bottom:6px;
                 background:radial-gradient(circle at 50% 35%, var(--stage1), var(--stage2)); }
   .faces .pic.none { display:grid; place-items:center; color:var(--muted); }
   .faces b, .faces span { padding:0 10px; }
   .faces span { color:var(--muted); font-size:12px; line-height:1.35; }
   .faces button[hidden] { display:none; }
-  #cancel { background:none; color:var(--muted); padding:8px 0 0; font-weight:400; font-size:13px; }
   @media (max-width: 760px) { .faces { grid-template-columns:repeat(3, minmax(0, 1fr)); } }
 </style>
 </head>
@@ -82,7 +97,7 @@
 <main>
  <section class="left">
   <h1>Mia — dating onboarding</h1>
-  <p class="sub">Pick a voice setup, press Connect, then choose how Mia appears. Each connect starts a fresh call.</p>
+  <p class="sub">Pick how Mia appears (and a voice if you like), then press Connect. Each connect starts a fresh call.</p>
 
   <div class="modes" id="modes">
     <label class="mode"><input type="radio" name="mode" value="pipeline" checked />
@@ -93,15 +108,8 @@
       <div><b>Duplex — OpenAI GPT-Live</b><span>Full-duplex: listens while speaking, the model handles turn-taking itself.</span></div></label>
   </div>
 
-  <div class="bar">
-    <button id="btn">Connect</button>
-    <button id="change" class="ghost" hidden>← Change setup</button>
-    <button id="sound" hidden>Tap to hear Mia</button>
-    <span id="status">Not connected</span>
-  </div>
-
-  <div id="picker" hidden>
-    <p>How should Mia appear?</p>
+  <div id="picker">
+    <p>1. How should Mia appear?</p>
     <div class="faces">
       <button data-face="none"><div class="pic none"><svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></div>
         <b>Voice only</b><span>No face</span></button>
@@ -112,7 +120,18 @@
       <button data-face="video" hidden><img class="pic" src="/avatar.png" alt="Mia video face" />
         <b>Live video · LemonSlice</b><span>AI video from the cloud. Paid, ~1 s delay.</span></button>
     </div>
-    <button id="cancel">Cancel</button>
+  </div>
+
+  <div id="voices">
+    <p>2. Mia's voice <span style="font-weight:400;color:var(--muted)">· optional, press ▶ to hear a sample</span> <span id="vnote">· only the Pipeline setup can change voice</span></p>
+    <div class="vlist" id="vlist"></div>
+  </div>
+
+  <div class="bar">
+    <button id="btn">Connect</button>
+    <button id="change" class="ghost" hidden>← Change setup</button>
+    <button id="sound" hidden>Tap to hear Mia</button>
+    <span id="status">Not connected</span>
   </div>
 
   <div id="latsum" hidden></div>
@@ -157,6 +176,41 @@ fetch('/modes').then(r => r.json()).then(({ modes: allowed, video_face }) => {
   document.querySelectorAll('[data-face=video]').forEach(b => { b.hidden = !video_face; });
 }).catch(() => {});
 
+// Voice picker: only the pipeline (Cartesia TTS) can change voice. Samples are pre-made mp3s.
+const voicesEl = document.getElementById('voices');
+const vlist = document.getElementById('vlist');
+const sample = new Audio();
+let playingBtn = null;
+function stopSample() { sample.pause(); playingBtn?.classList.remove('playing'); if (playingBtn) playingBtn.textContent = '▶'; playingBtn = null; }
+sample.onended = stopSample;
+function chosenVoice() { return document.querySelector('input[name=voice]:checked')?.value || ''; }
+function syncVoices() { const off = document.querySelector('input[name=mode]:checked').value !== 'pipeline'; voicesEl.classList.toggle('off', off); if (off) stopSample(); }
+document.querySelectorAll('input[name=mode]').forEach(r => r.addEventListener('change', syncVoices));
+fetch('/voices/index.json').then(r => r.json()).then(list => {
+  let saved = ''; try { saved = localStorage.getItem('mia.voice') || ''; } catch {}
+  if (!list.some(v => v.id === saved)) saved = list[0]?.id;
+  for (const v of list) {
+    const el = document.createElement('label');
+    el.className = 'voice';
+    el.innerHTML = '<input type="radio" name="voice" /><div><b></b><span></span></div><button type="button" title="Play sample">▶</button>';
+    const input = el.querySelector('input'); input.value = v.id; input.checked = v.id === saved;
+    input.onchange = () => { try { localStorage.setItem('mia.voice', v.id); } catch {} };
+    el.querySelector('b').textContent = v.name;
+    el.querySelector('span').textContent = v.desc;
+    const play = el.querySelector('button');
+    play.onclick = (e) => {
+      e.preventDefault();
+      const was = playingBtn === play; stopSample();
+      if (was) return;
+      input.checked = true; input.onchange();
+      sample.src = `/voices/${v.id}.mp3`; sample.currentTime = 0;
+      sample.play().then(() => { playingBtn = play; play.classList.add('playing'); play.textContent = '■'; }).catch(() => {});
+    };
+    vlist.appendChild(el);
+  }
+  syncVoices();
+}).catch(() => {});
+
 // In-browser faces (web/face3d.js, web/face-rive.js; same API), each loaded the first time
 // someone picks it, then kept. `face3d` is the one the current call uses.
 const LOCAL_FACES = { '3d': '/face3d.js', rive: '/face-rive.js' };
@@ -176,7 +230,7 @@ function load3d(kind) {
 const bubbles = new Map(); // stream id -> element (live-updating transcription)
 
 function setStatus(text, live = false) { statusEl.textContent = text; statusEl.className = live ? 'live' : ''; }
-function lockModes(lock) { modes.classList.toggle('compact', lock); }
+function lockModes(lock) { modes.classList.toggle('compact', lock); picker.hidden = lock; voicesEl.hidden = lock; }
 
 function bubble(id, who, isUser) {
   let el = bubbles.get(id);
@@ -191,11 +245,15 @@ function bubble(id, who, isUser) {
   return el.querySelector('div');
 }
 
-// Connect opens the face picker; picking a face starts the call (that tap also unlocks audio
-// and asks for the mic, which iPhone Safari requires).
-function showPicker(show) { picker.hidden = !show; btn.disabled = show; }
-picker.querySelectorAll('[data-face]').forEach(b => { b.onclick = () => { showPicker(false); connect(b.dataset.face); }; });
-document.getElementById('cancel').onclick = () => showPicker(false);
+// Pick a face (required) and a voice (optional, defaults to the first), then Connect starts
+// the call. Connect's tap also unlocks audio and asks for the mic, which iPhone Safari requires.
+let faceChoice = null;
+function syncConnect() { if (!room) { btn.disabled = !faceChoice; if (!faceChoice) setStatus('Pick how Mia appears first'); else if (statusEl.textContent.startsWith('Pick')) setStatus('Not connected'); } }
+picker.querySelectorAll('[data-face]').forEach(b => { b.onclick = () => {
+  faceChoice = b.dataset.face;
+  picker.querySelectorAll('[data-face]').forEach(x => x.classList.toggle('sel', x === b));
+  syncConnect();
+}; });
 
 // faceKind: 'none' | '3d' | 'rive' | 'video'
 async function connect(faceKind) {
@@ -226,7 +284,9 @@ async function connect(faceKind) {
     else document.getElementById('placeholder').textContent = 'Mia is joining…';
     document.getElementById('credit').hidden = !local;
     if (localCredit[faceKind]) document.getElementById('credit').innerHTML = localCredit[faceKind];
-    const res = await fetch(`/token?mode=${mode}&avatar=${faceKind === 'video' ? 1 : 0}`);
+    stopSample();
+    const voice = mode === 'pipeline' ? chosenVoice() : '';
+    const res = await fetch(`/token?mode=${mode}&avatar=${faceKind === 'video' ? 1 : 0}&voice=${encodeURIComponent(voice)}`);
     if (!res.ok) throw new Error(await res.text());
     const { url, token } = await res.json();
 
@@ -338,12 +398,14 @@ function cleanup() {
   document.querySelectorAll('body > audio').forEach(a => a.remove());
   room = null; btn.textContent = 'Connect'; btn.className = ''; btn.disabled = false; lockModes(false);
   if (!statusEl.textContent.startsWith('Error')) setStatus('Not connected');
+  syncConnect();
 }
 
-btn.onclick = () => room ? room.disconnect() : showPicker(true);
-// Mid-call: hang up and go straight back to the voice choices and the face picker.
+btn.onclick = () => room ? room.disconnect() : faceChoice && connect(faceChoice);
+syncConnect();
+// Mid-call: hang up and go back to the choices.
 const changeBtn = document.getElementById('change');
-changeBtn.onclick = async () => { if (room) await room.disconnect(); window.scrollTo(0, 0); showPicker(true); };
+changeBtn.onclick = async () => { if (room) await room.disconnect(); window.scrollTo(0, 0); };
 </script>
 </body>
 </html>

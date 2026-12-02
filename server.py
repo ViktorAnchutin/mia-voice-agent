@@ -82,6 +82,22 @@ async def pose_pic(req: web.Request) -> web.FileResponse:
     return web.FileResponse(POSES / name, headers={"Cache-Control": "public, max-age=3600"})
 
 
+# Cartesia voices the pipeline may use, with a pre-made sample each (web/voices/<id>.mp3).
+def voice_ids() -> set[str]:
+    return {v["id"] for v in json.loads((WEB / "voices" / "index.json").read_text())}
+
+
+async def voices_index(_: web.Request) -> web.FileResponse:
+    return web.FileResponse(WEB / "voices" / "index.json")
+
+
+async def voice_sample(req: web.Request) -> web.FileResponse:
+    vid = req.match_info["id"]
+    if vid not in voice_ids():
+        raise web.HTTPNotFound()
+    return web.FileResponse(WEB / "voices" / f"{vid}.mp3", headers={"Content-Type": "audio/mpeg"})
+
+
 async def modes(_: web.Request) -> web.Response:
     return web.json_response({"modes": sorted(MODES), "video_face": ALLOW_LEMONSLICE})
 
@@ -91,6 +107,10 @@ async def token(req: web.Request) -> web.Response:
     show_face = ALLOW_LEMONSLICE and req.query.get("avatar", "1") != "0"
     if mode not in MODES:
         raise web.HTTPBadRequest(text=f"mode must be one of {sorted(MODES)}")
+    voice = req.query.get("voice") or None
+    if voice and voice not in voice_ids():
+        raise web.HTTPBadRequest(text="unknown voice")
+    meta = {"mode": mode, "avatar": show_face, "voice": voice}
     room = f"onboarding-{mode}-{uuid.uuid4().hex[:6]}"
     identity = f"user-{uuid.uuid4().hex[:6]}"
     jwt = (
@@ -103,7 +123,7 @@ async def token(req: web.Request) -> web.Response:
                 departure_timeout=10,
                 agents=[
                     api.RoomAgentDispatch(
-                        agent_name=AGENT_NAME, metadata=json.dumps({"mode": mode, "avatar": show_face})
+                        agent_name=AGENT_NAME, metadata=json.dumps(meta)
                     )
                 ]
             )
@@ -138,6 +158,8 @@ app.add_routes(
         web.get("/3d", page_3d),
         web.get("/token", token),
         web.get("/modes", modes),
+        web.get("/voices/index.json", voices_index),
+        web.get("/voices/{id}.mp3", voice_sample),
         web.get("/avatar.png", avatar),
         web.get("/face3d.js", face3d_js),
         web.get("/face-3d.jpg", face3d_pic),

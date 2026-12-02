@@ -5,6 +5,7 @@ GEMINI_API_KEY, CARTESIA_API_KEY), otherwise LiveKit Inference credit.
 """
 
 import os
+import re
 
 from livekit.agents import AgentSession, TurnHandlingOptions, inference
 from livekit.plugins import cartesia, deepgram, google
@@ -46,17 +47,23 @@ def _llm():
     return inference.LLM(model=f"google/{LLM_MODEL}")
 
 
-def _tts():
+# The test page can pick another Cartesia voice per call (list: web/voices/index.json);
+# anything that isn't a Cartesia voice id falls back to VOICE.
+_VOICE_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+
+def _tts(voice: str | None = None):
+    voice = voice if voice and _VOICE_ID.match(voice) else VOICE
     if key := os.getenv("CARTESIA_API_KEY"):
-        return cartesia.TTS(model="sonic-3.6", voice=VOICE, api_key=key)
-    return inference.TTS(model="cartesia/sonic-3.6", voice=VOICE)
+        return cartesia.TTS(model="sonic-3.6", voice=voice, api_key=key)
+    return inference.TTS(model="cartesia/sonic-3.6", voice=voice)
 
 
-def build_session(avatar: bool) -> AgentSession:
+def build_session(avatar: bool, voice: str | None = None) -> AgentSession:
     return AgentSession(
         stt=_stt(),
         llm=_llm(),
-        tts=_tts(),
+        tts=_tts(voice),
         vad=inference.VAD(),
         turn_handling=TurnHandlingOptions(
             **livekit_turn_handling(avatar),

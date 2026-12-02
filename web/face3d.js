@@ -13,9 +13,12 @@
 // idle / listening / thinking / speaking.
 //
 // Hand gestures: optional full-body pose pictures in web/poses/ (same framing as the portrait,
-// only the arms differ; listed by /poses/index.json). Below the collar the shader cross-fades
-// between pose pictures; the head always comes from the portrait, so the face animation is the
-// same whichever pose shows. With no pose pictures she simply keeps her arms as in the portrait.
+// only the arms differ; listed by /poses/index.json). Each gesture is a short chain of pictures
+// (rest, two in-betweens, the gesture, a "hold" variant); a spring moves a position along the
+// chain and the shader blends only the two neighbouring pictures below the collar. The head
+// always comes from the portrait, so the face animation is the same whichever pose shows. With
+// no pose pictures she keeps her arms as in the portrait; with no in-betweens a gesture is a
+// plain blend from rest to the gesture picture.
 
 const PORTRAIT_URL = new URL('./avatar.png', import.meta.url).href;
 const POSES_URL = new URL('./poses/', import.meta.url).href;
@@ -109,10 +112,13 @@ const EMPATHY = /\b(sorry|understand|no worries|that's okay|totally fine|hard|to
 const G_HEART = /\b(honestly|truly|really mean|appreciate|thank|thanks|means a lot|feel|feeling|feelings|heart|care|safe|trust|promise|vulnerable)\b/i;
 const G_WELCOME = /\b(hi|hello|hey|welcome|nice to meet|let's|lets|ready|together|everyone|anything|open|whatever you)\b/i;
 const G_EXPLAIN = /\b(basically|here's|heres|how it works|first|second|third|next|then|step|steps|because|means|let me|explain|for example|tip|tips|option|options|profile|photo|photos|prompt|prompts|match|matches|one|two|three|four|five)\b|\d/i;
+// mid = in-between pictures on the way up from the rest pose (at 1/3 and 2/3 of the move),
+// hold = a slightly different take of the gesture to drift towards while it is held,
+// holdT = how long it is held (s), side = which way the arm travels (for the torso's counter-shift)
 const POSES = {
-  'open-palm-explain': { hold: [1.6, 2.8] },
-  'hand-on-heart':     { hold: [2.5, 4.0] },
-  'open-arms-welcome': { hold: [1.4, 2.4] },
+  'open-palm-explain': { mid: ['explain-33', 'explain-66'], hold: 'explain-hold', holdT: [1.6, 2.8], side: 1 },
+  'hand-on-heart':     { mid: ['heart-33', 'heart-66'],     hold: 'heart-hold',   holdT: [2.5, 4.0], side: 1 },
+  'open-arms-welcome': { mid: ['welcome-33', 'welcome-66'], hold: 'welcome-hold', holdT: [1.4, 2.4], side: 0 },
 };
 const REST_POSE = 'relaxed-neutral';   // if this picture exists it replaces the portrait's crossed arms as the rest pose
 const ASKING = /^(what|whats|how|hows|why|where|who|when|which|do|does|did|are|is|can|could|would|will|have|tell)$/i;
@@ -123,6 +129,7 @@ const ASKING = /^(what|whats|how|hows|why|where|who|when|which|do|does|did|are|i
 // belongs there after the head, brows, eyes and mouth have moved (all positions are in
 // portrait pixels, 736 x 1120, measured on mia.png), then draws lids and mouth on top.
 // ---------------------------------------------------------------------------
+const IMG_W = 736, IMG_H = 1120, BODY_Y = 512, BODY_H = IMG_H - BODY_Y;   // body pictures are kept from row BODY_Y down (the seam starts at 530)
 const VERT = 'attribute vec2 a; void main() { gl_Position = vec4(a, 0.0, 1.0); }';
 const FRAG = `
 #ifdef GL_FRAGMENT_PRECISION_HIGH
@@ -131,8 +138,11 @@ precision highp float;
 precision mediump float;
 #endif
 uniform sampler2D uTex;
-uniform sampler2D uPoseA, uPoseB;  // body pictures being blended (the portrait itself when no pose is showing)
-uniform vec2 uPose;     // blend A -> B (0..1), poses in use (0 or 1)
+uniform sampler2D uPoseA, uPoseB;  // the two neighbouring body pictures being blended (rows BODY.x and below only)
+uniform sampler2D uPoseC, uPoseR;  // a third picture laid over them while one gesture hands over to the next; the rest pose
+uniform vec4 uPose;     // blend A -> B (0..1), poses in use (0 or 1), weight of C, unused
+uniform vec2 uSharp;    // how the blend treats pixels that differ between A and B: edge (0..0.5), amount (0..1)
+uniform vec4 uChest;    // body only: shoulder lift (px), hand float x, y (px), torso shift x (px)
 uniform vec2 uRes;      // canvas size
 uniform vec3 uFit;      // portrait -> canvas: scale, x offset, y offset
 uniform vec4 uHead;     // turn (px of parallax), pitch (px), roll (rad), drop (px)
@@ -142,6 +152,7 @@ uniform vec4 uEyes;     // left lid, right lid (0 open .. 1 shut), lower-lid squ
 uniform vec2 uGaze;     // iris shift (px)
 uniform vec4 uBrow;     // left raise, right raise (px), worried tilt, unused
 const vec2 IMG = vec2(736.0, 1120.0);
+const vec2 BODY = vec2(BODY_Y.0, BODY_H.0);   // first row and height of the body pictures
 
 vec3 tex(vec2 p) { return texture2D(uTex, clamp(p / IMG, 0.001, 0.999)).rgb; }
 float sq(float x) { return x * x; }
@@ -266,17 +277,38 @@ void main() {
   if (uPose.y > 0.5) {
     float body = smoothstep(530.0, 558.0 + 30.0 * (1.0 - smoothstep(35.0, 60.0, abs(m.x - 372.0))), m.y);
     if (body > 0.0) {
-      vec2 uv = clamp(m / IMG, 0.001, 0.999);
+      // the body's own small motion (breathing chest, shoulders following the arms); it starts
+      // below the seam so the neck stays joined, and dies out at the bottom edge
+      float low = smoothstep(566.0, 690.0, m.y);
+      vec2 bm = m + vec2(uChest.w, uChest.x * (1.0 - smoothstep(640.0, 1110.0, m.y))) * low;
+      vec2 uv = clamp((bm - vec2(0.0, BODY.x)) / vec2(IMG.x, BODY.y), 0.001, 0.999);
       vec3 a = texture2D(uPoseA, uv).rgb, b = texture2D(uPoseB, uv).rgb;
-      // where the two poses differ (an arm in one, shirt in the other) the pixel switches in the
-      // middle third of the move instead of fading all the way through: far less see-through arm
+      // A and B are neighbours in the move, so this is mostly a plain fade; where they differ (an
+      // arm in one, shirt in the other) the fade is a little steeper, so the arm is see-through
+      // for a shorter part of it
       vec3 d = abs(a - b);
-      float k = smoothstep(0.06, 0.25, max(d.r, max(d.g, d.b)));
-      col = mix(col, mix(a, b, mix(uPose.x, smoothstep(0.38, 0.62, uPose.x), k)), body);
+      float k = smoothstep(0.10, 0.35, max(d.r, max(d.g, d.b)));
+      float w = mix(uPose.x, smoothstep(uSharp.x, 1.0 - uSharp.x, uPose.x), uSharp.y * k);
+      if (abs(uChest.y) + abs(uChest.z) > 0.01) {
+        // a held hand is never quite still: the arm (whatever differs from the rest pose) floats a little
+        vec3 r = texture2D(uPoseR, uv).rgb;
+        vec3 da = abs(a - r), db = abs(b - r);
+        float arm = mix(smoothstep(0.16, 0.45, max(da.r, max(da.g, da.b))), smoothstep(0.16, 0.45, max(db.r, max(db.g, db.b))), w) * low;
+        vec2 uf = clamp(uv + uChest.yz * arm / vec2(IMG.x, BODY.y), 0.001, 0.999);
+        a = texture2D(uPoseA, uf).rgb; b = texture2D(uPoseB, uf).rgb;
+      }
+      vec3 pc = mix(a, b, w);
+      if (uPose.z > 0.0) {
+        vec3 c = texture2D(uPoseC, uv).rgb;
+        vec3 dc = abs(pc - c);
+        float kc = smoothstep(0.10, 0.35, max(dc.r, max(dc.g, dc.b)));
+        pc = mix(pc, c, mix(uPose.z, smoothstep(0.15, 0.85, uPose.z), 0.6 * kc));
+      }
+      col = mix(col, pc, body);
     }
   }
   gl_FragColor = vec4(col, 1.0);
-}`;
+}`.replace('BODY_Y', BODY_Y).replace('BODY_H', BODY_H);
 
 // Renders into `stage` (an element that already holds a canvas host). Returns the controls
 // the call code needs. Resolves once the portrait has loaded.
@@ -289,7 +321,7 @@ export async function createFace(stage) {
   if (!gl) throw new Error('WebGL is not available');
   const U = {};
   let portrait = null, loaded = false;
-  const poseImg = {}, poseTex = {};   // pose id -> picture / GL texture ('' = the portrait)
+  const poseImg = {}, poseTex = {};   // pose id -> picture (its body part) / GL texture ('' = the portrait)
   function upload(img, unit) {
     const tx = gl.createTexture();
     gl.activeTexture(gl.TEXTURE0 + unit);
@@ -298,6 +330,23 @@ export async function createFace(stage) {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     return tx;
+  }
+  // Only the part of a pose picture below the chin is ever shown: keep just that (less memory).
+  const cropCv = document.createElement('canvas'); cropCv.width = IMG_W; cropCv.height = BODY_H;
+  const cropCx = cropCv.getContext('2d');
+  function bodyPart(img) {
+    const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+    cropCx.drawImage(img, 0, h * BODY_Y / IMG_H, w, h * BODY_H / IMG_H, 0, 0, IMG_W, BODY_H);
+    return cropCv;
+  }
+  const uploadBody = (pic) => upload(pic.cut ? pic.img : bodyPart(pic.img), 5);
+  // Pictures that arrive after the face is showing are uploaded one per frame, and never while
+  // the arms are moving, so a gesture is not held up by an upload.
+  const toUpload = [];
+  function uploadWaiting() {
+    if (!toUpload.length || !loaded || gesture.moving) return;
+    const id = toUpload.shift();
+    if (poseImg[id] && !poseTex[id]) { poseTex[id] = uploadBody(poseImg[id]); gesture.ready(); }
   }
   // Compiles the shader and uploads the portrait; run again if the browser drops the GL context.
   function setup() {
@@ -315,23 +364,25 @@ export async function createFace(stage) {
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    for (const n of ['uRes', 'uFit', 'uHead', 'uBody', 'uMouth', 'uEyes', 'uGaze', 'uBrow', 'uTex', 'uPoseA', 'uPoseB', 'uPose']) U[n] = gl.getUniformLocation(prog, n);
-    gl.uniform1i(U.uTex, 0); gl.uniform1i(U.uPoseA, 1); gl.uniform1i(U.uPoseB, 2);
+    for (const n of ['uRes', 'uFit', 'uHead', 'uBody', 'uMouth', 'uEyes', 'uGaze', 'uBrow', 'uTex', 'uPoseA', 'uPoseB', 'uPoseC', 'uPoseR', 'uPose', 'uSharp', 'uChest']) U[n] = gl.getUniformLocation(prog, n);
+    gl.uniform1i(U.uTex, 0); gl.uniform1i(U.uPoseA, 1); gl.uniform1i(U.uPoseB, 2); gl.uniform1i(U.uPoseC, 3); gl.uniform1i(U.uPoseR, 4);
     for (const id in poseTex) delete poseTex[id];
-    bound[1] = bound[2] = null;
+    bound[1] = bound[2] = bound[3] = bound[4] = null;
+    toUpload.length = 0;
     if (portrait) {
-      poseTex[''] = upload(portrait, 0);
-      for (const id in poseImg) poseTex[id] = upload(poseImg[id], 3);
+      upload(portrait, 0);
+      poseTex[''] = upload(bodyPart(portrait), 5);
+      for (const id in poseImg) poseTex[id] = uploadBody(poseImg[id]);
     }
   }
-  const bound = { 1: null, 2: null };
+  const bound = { 1: null, 2: null, 3: null, 4: null };
   function bindPose(unit, id) {
     const tx = poseTex[id] || poseTex[''];
     if (bound[unit] === tx) return;
     gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, tx); bound[unit] = tx;
   }
 
-  const IMG_W = 736, IMG_H = 1120, ZOOM = 1.035; // slightly zoomed so swaying never shows an edge
+  const ZOOM = 1.035; // slightly zoomed so swaying never shows an edge
   function resize() {
     const r = stage.getBoundingClientRect();
     if (!r.width || !r.height || !U.uRes) return;
@@ -360,10 +411,12 @@ export async function createFace(stage) {
     loaded = true;
     gesture.step(0); pose(0, 0.016); draw();
     stage.classList.add('ready');
+    faceShown();
   }
-  // Pose pictures are optional. The rest pose loads alongside the portrait, the gestures may
-  // arrive after the face is already showing.
+  // Pose pictures are optional. The rest pose loads alongside the portrait; the gesture pictures
+  // follow, and their in-betweens and hold variants are fetched only once the face is showing.
   let restArrived; const restIn = new Promise((ok) => { restArrived = ok; });
+  let faceShown; const shown = new Promise((ok) => { faceShown = ok; });
   async function decode(blob) {
     return createImageBitmap(blob).catch(() => new Promise((ok, fail) => {
       const el = new Image(); el.onload = () => ok(el); el.onerror = () => fail(new Error('picture did not decode')); el.src = URL.createObjectURL(blob);
@@ -374,19 +427,26 @@ export async function createFace(stage) {
       const res = await fetch(POSES_URL + 'index.json');
       if (!res.ok) return restArrived();
       const files = (await res.json()).poses || [];
-      await Promise.all([REST_POSE, ...Object.keys(POSES)].map(async (id) => {
+      const load = async (id) => {
         const file = ['.webp', '.jpg', '.png'].map((ext) => id + ext).find((f) => files.includes(f));
         try {
           if (!file) return;
           const r = await fetch(POSES_URL + file);
           if (!r.ok) return;
           const img = await decode(await r.blob());
-          poseImg[id] = img;
-          if (loaded) poseTex[id] = upload(img, 3);
+          // keep only the body part of the picture
+          let pic = { img, cut: false };
+          try { const part = await createImageBitmap(bodyPart(img)); img.close?.(); pic = { img: part, cut: true }; } catch { /* keep it whole, cut at upload */ }
+          poseImg[id] = pic;
+          if (loaded) toUpload.push(id);
         } catch { /* a missing pose just is not used */ }
         finally { if (id === REST_POSE) restArrived(); }
-      }));
+      };
+      await Promise.all([REST_POSE, ...Object.keys(POSES)].map(load));
       gesture.ready();
+      await shown;
+      // a missing in-between or hold picture only shortens that gesture's chain
+      for (const id of Object.keys(POSES)) if (poseImg[id]) await Promise.all([...POSES[id].mid, POSES[id].hold].map(load));
     } catch { /* no poses: arms stay as in the portrait */ }
     restArrived();
   }
@@ -499,8 +559,9 @@ export async function createFace(stage) {
         lips.cur = lips.queue.shift() || null;
         if (lips.cur) lips.cur.p = 0;
       }
-      // queued words cue their gesture about 0.2 s before they are said
-      for (let i = -1, a = 0; i < lips.queue.length && a < 0.2 / lips.spu; i++) {
+      // queued words cue their gesture about 0.35 s before they are said: the arm takes ~0.6 s
+      // and is fastest early on, so the hand lands on the word
+      for (let i = -1, a = 0; i < lips.queue.length && a < 0.35 / lips.spu; i++) {
         const sg = i < 0 ? lips.cur : lips.queue[i];
         if (!sg) continue;
         if (sg.cue) { gesture.word(sg.cue); sg.cue = null; }
@@ -546,6 +607,7 @@ export async function createFace(stage) {
       head.tYaw = rand(-0.09, 0.09); head.tRoll = rand(-0.05, 0.05); head.tPitch = rand(-0.025, 0.035);
       if (ASKING.test(bare)) pulse.brow = Math.max(pulse.brow, 0.55);
       speech.newSentence = false;
+      gesture.inhale = 1;                                                    // a breath in before the new sentence (chest only)
     }
     if (/\?/.test(word)) { pulse.brow = 1; head.tRoll = (Math.random() < 0.5 ? -1 : 1) * 0.085; head.tPitch = -0.02; }
     if (/[.!?…]["')]?$/.test(word)) { speech.newSentence = true; nod.v += 0.5; blinkSoon(0.25); }
@@ -603,65 +665,73 @@ export async function createFace(stage) {
   }
 
   // ---------------------------------------------------------------------------
-  // Hand gestures. The body shows one pose picture, or a cross-fade between two while she
-  // moves. The rest pose is the hub: a gesture fades in quickly on a trigger word (hands lead
-  // the voice a little), holds, and fades back. Only while she talks; listening stays calm.
+  // Hand gestures. Each gesture is a chain of pose pictures: the rest pose (position 0), two
+  // in-betweens (1, 2), the gesture itself (3) and a "hold" variant of it (4). The arms have a
+  // position `s` on that chain, pulled towards a target by a critically damped spring, so every
+  // move starts and ends softly, can be turned round at any moment without a jump, and only ever
+  // blends two neighbouring pictures. While a gesture is held the hand shifts now and then to the
+  // hold variant and back and floats a little, so the hands are never frozen. Going from one gesture to another, the old
+  // one sinks to its first in-between and the new one rises from there (no full stop at rest).
+  // A trigger word starts a gesture a little before it is heard; only while she talks.
   //   hand-on-heart      empathy, sincerity, thanks
   //   open-arms-welcome  greetings, enthusiasm, invitations, "!"
   //   open-palm-explain  explaining, steps, numbers; sometimes on a long plain sentence
-  // At most one gesture per sentence, and 2.5 s of rest between gestures.
+  // At most one gesture per sentence.
   // ---------------------------------------------------------------------------
   const calm = !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-  const easeOut = (u) => 1 - (1 - u) ** 3, easeInOut = (u) => u * u * (3 - 2 * u);
+  const easeInOut = (u) => u * u * (3 - 2 * u);
   // does `re` match in `text` so that the match reaches into its last `n` characters (the newest word)?
   const hits = (re, text, n) => {
     const g = new RegExp(re.source, 'gi');
     for (let m; (m = g.exec(text)); ) { if (m.index + m[0].length > text.length - n) return true; if (!m[0].length) g.lastIndex++; }
     return false;
   };
+  // spring stiffness (1/s): up ~0.6 s, down ~0.8 s, interrupted ~0.5 s, handing over to another gesture, shifting within a hold
+  const W = calm ? { up: 5, down: 5, stop: 6, over: 6, hold: 3.5 } : { up: 9.5, down: 7, stop: 10, over: 11, hold: 5.5 };
   const gesture = {
-    rest: '', from: '', to: '', u: 1, dur: 0.4, curve: easeInOut, next: null,  // '' = the portrait as it is
-    have: false, startAt: -10, holdUntil: 0, restAt: -10, last: null, peaked: true,
+    rest: '', restFade: 1,                // '' = the portrait as it is; restFade < 1 while the rest pose eases in over it
+    cur: null, old: null, pend: null,     // the gesture showing, the one it is taking over from, the one waiting to take over
+    A: '', B: '', C: '',                  // pictures to draw this frame (see step)
+    have: false, startAt: -10, reachAt: -10, holdUntil: 0, restAt: -10, wanderAt: 0, last: null, cued: true, reached: true,
+    bob: { x: 0, v: 0 }, inhale: 0,
     words: 0, done: false, sentences: 0, lastFallback: -2, prev: '', turnWords: 0, turns: 0,
-    // pose pictures have arrived
+    get moving() { return !!(this.cur || this.old) || this.restFade < 1; },
+    get to() { return this.pend || (this.cur && this.cur.target > 0 ? this.cur.id : this.rest); },   // the pose she is in or heading for
+    get s() { return this.cur ? this.cur.s : 0; },
+    get v() { return this.cur ? this.cur.v : 0; },
+    get chain() { return this.cur ? this.cur.fr.map((f) => f.id + '@' + f.at) : []; },
+    get weights() { return { A: this.A, B: this.B, C: this.C, f: P.pose[0], c: P.pose[2] }; },
+    // pose pictures have arrived (called again for every picture that comes in later)
     ready() {
-      this.have = Object.keys(POSES).some((id) => poseImg[id]);
-      if (poseImg[REST_POSE] && this.rest !== REST_POSE) {
-        const atRest = this.to === this.rest;
-        this.rest = REST_POSE;
-        if (!loaded) { this.from = this.to = REST_POSE; this.u = 1; this.next = null; }   // nothing shown yet: start in it
-        else if (atRest) this.go(REST_POSE, 0.6, easeInOut);
+      this.have = Object.keys(POSES).some((id) => poseTex[id]);
+      if (!loaded && poseTex[REST_POSE]) { this.rest = REST_POSE; this.restFade = 1; }   // nothing shown yet: start in it
+    },
+    // the chain of pictures for a gesture, from what has loaded: a missing in-between or hold
+    // picture is simply left out (with none, it is a plain blend from rest to the gesture)
+    make(id) {
+      const def = POSES[id], fr = [{ id: this.rest, at: 0 }];
+      if (this.rest === REST_POSE) def.mid.forEach((m, i) => { if (poseTex[m]) fr.push({ id: m, at: i + 1 }); });
+      fr.push({ id, at: 3 });
+      if (poseTex[def.hold]) fr.push({ id: def.hold, at: 4 });
+      return { id, fr, first: fr[1].at, max: fr[fr.length - 1].at, side: def.side, s: 0, v: 0, target: 3, w: W.up };
+    },
+    spring(c, dt) {
+      for (let n = Math.max(1, Math.ceil(dt * 90)), h = dt / n; n > 0; n--) {
+        c.v += (c.w * c.w * (c.target - c.s) - 2 * c.w * c.v) * h;
+        c.s += c.v * h;
+        if (c.s < 0) { c.s = 0; c.v = Math.max(c.v, 0); } else if (c.s > c.max) { c.s = c.max; c.v = Math.min(c.v, 0); }
       }
     },
-    go(to, dur, curve) {
-      this.next = null;
-      if (to === this.to) return;
-      if (calm) dur = Math.max(dur, 0.8);
-      if (this.u < 1) {
-        if (to !== this.from) { this.next = { to, dur, curve }; return; }   // finish this move first
-        // turn round mid-move, from exactly where the arms are now
-        const at = 1 - this.curve(this.u);
-        let lo = 0, hi = 1;
-        for (let i = 0; i < 20; i++) { const mid = (lo + hi) / 2; if (curve(mid) < at) lo = mid; else hi = mid; }
-        this.from = this.to; this.to = to; this.u = lo; this.dur = dur; this.curve = curve;
-        return;
-      }
-      this.from = this.to; this.to = to; this.u = 0; this.dur = dur; this.curve = curve; this.peaked = false;
-    },
-    release(dur = 0.55) { this.go(this.rest, dur, easeInOut); },
-    stop() { if (this.to !== this.rest || this.next) this.release(0.4); },   // interrupted, or her audio ended
-    reset() { this.stop(); this.turns = 0; this.turnWords = 0; this.last = null; this.words = 0; this.done = false; this.prev = ''; },
-    state(s, was) {
-      if (was === 'speaking') { if (this.turnWords) this.turns++; this.turnWords = 0; this.words = 0; this.done = false; this.prev = ''; }
-      if (s !== 'speaking' && s !== 'thinking') this.release(0.55);
-    },
-    dip() { return this.u < 1 ? 2 * Math.sin(Math.PI * this.u) : 0; },      // shoulders dip and rise as the arms move (px)
     enter(id) {
-      const [a, b] = POSES[id].hold;
-      const dur = this.to === this.rest && this.u >= 1 ? 0.35 : 0.45;
-      this.go(id, dur, easeOut);
-      this.startAt = now; this.holdUntil = now + dur + rand(a, b); this.last = id; this.done = true;
-      // the face peaks together with the hands
+      const [a, b] = POSES[id].holdT, c = this.cur;
+      if (c && c.id === id) { c.target = Math.max(c.target, 3); c.w = W.up; this.pend = null; }   // same gesture again: back up from wherever the arms are
+      else if (c) { this.pend = id; c.target = 0; c.w = W.over; }                                  // another gesture: hand over on the way down
+      else this.cur = this.make(id);
+      this.startAt = now; this.holdUntil = now + 0.6 + rand(a, b); this.last = id; this.done = true;
+      this.cued = false; this.reached = false;
+    },
+    // the face joins in half-way up, so that it peaks together with the hands
+    cue(id) {
       blinkSoon(0.2);
       if (id === 'open-palm-explain') {
         pulse.brow = Math.max(pulse.brow, 0.4); head.tRoll = 0.04;
@@ -669,12 +739,20 @@ export async function createFace(stage) {
       } else if (id === 'hand-on-heart') {
         pulse.soft = Math.max(pulse.soft, 0.8); pulse.brow = Math.max(pulse.brow, 0.3); head.tRoll = 0.05;
         if (gaze.away) gaze.next = now;                                               // eyes back on you
-        nod.queue.push({ at: now + 0.6, v: 0.35 });
+        nod.queue.push({ at: now + 0.45, v: 0.35 });
       } else {
         pulse.smile = Math.max(pulse.smile, 0.8); pulse.joy = Math.max(pulse.joy, 0.45); pulse.brow = Math.max(pulse.brow, 0.6);
         head.tPitch = -0.02;
       }
     },
+    release(w = W.down) { this.pend = null; if (this.cur && this.cur.target > 0) { this.cur.target = 0; this.cur.w = w; } },
+    stop() { this.release(W.stop); if (this.cur) this.cur.w = Math.max(this.cur.w, W.stop); },   // interrupted, or her audio ended
+    reset() { this.stop(); this.turns = 0; this.turnWords = 0; this.last = null; this.words = 0; this.done = false; this.prev = ''; },
+    state(s, was) {
+      if (was === 'speaking') { if (this.turnWords) this.turns++; this.turnWords = 0; this.words = 0; this.done = false; this.prev = ''; }
+      if (s !== 'speaking' && s !== 'thinking') this.release();
+    },
+    play(id) { if (!POSES[id] || !poseTex[id] || this.restFade < 1) return false; this.enter(id); return true; },   // test hook
     // every word she says, shortly before it is heard
     word(raw) {
       if (!this.have || face.userSpeaking) return;
@@ -692,32 +770,86 @@ export async function createFace(stage) {
         this.lastFallback = this.sentences;                                 // a long plain sentence, every other one at most
         if (Math.random() < 0.35 / 0.8) id = 'open-palm-explain';
       }
-      if (this.turns === 0 && this.turnWords === 1 && poseImg['open-arms-welcome']) { id = 'open-arms-welcome'; sure = true; } // her very first words
-      if (id && poseImg[id] && !(calm && id === 'open-palm-explain')) {
-        if (this.to === id) this.holdUntil = Math.min(Math.max(this.holdUntil, now + 1.2), this.startAt + 5);  // still on the subject: keep holding
-        else if (!this.done || sure) {
-          const busy = this.to !== this.rest || this.u < 1 || now - this.restAt < 2.5;
+      if (this.turns === 0 && this.turnWords === 1 && poseTex['open-arms-welcome']) { id = 'open-arms-welcome'; sure = true; } // her very first words
+      if (id && poseTex[id] && this.restFade >= 1 && !(calm && id === 'open-palm-explain')) {
+        const c = this.cur, same = c && c.id === id && !this.pend;
+        if (same && c.target > 0) this.holdUntil = Math.min(Math.max(this.holdUntil, now + 1.2), this.startAt + 5);  // still on the subject: keep holding
+        else if (same && c.s > 0.8 && (!this.done || sure)) this.enter(id);                        // on its way down: bring it back up
+        else if (!same && (!this.done || sure)) {
+          // a gesture already up may hand over to another one once it has been seen for a moment
+          const busy = this.old || this.pend || (c ? !this.reached || now - this.reachAt < 0.8 : now - this.restAt < 0.6);
           const tiny = end && this.words < 4;                               // "Got it." needs no hands
-          const again = id === this.last && !(id === 'hand-on-heart' && empathy);
+          const again = !c && id === this.last && !(id === 'hand-on-heart' && empathy);
           if (sure || (!busy && !tiny && !again && Math.random() < (calm ? 0.4 : 0.8))) this.enter(id);
         }
       }
       if (end) {
-        // hands come down with the end of the sentence, unless they only just went up
-        if (this.to !== this.rest && this.startAt < now) this.holdUntil = Math.min(this.holdUntil, Math.max(now + 0.4, this.startAt + 1.2));
+        // hands come down with the end of the sentence, but stay up for at least a second
+        if (this.cur && this.cur.target > 0 && this.startAt < now) this.holdUntil = Math.min(this.holdUntil, Math.max(now + 0.5, (this.reached ? this.reachAt : this.startAt + 0.6) + 1.0));
         this.sentences++; this.words = 0; this.done = false;
       }
     },
     step(dt) {
-      if (this.u < 1) {
-        this.u = Math.min(1, this.u + dt / this.dur);
-        if (this.u >= 1) {
-          if (this.to === this.rest) this.restAt = now;
-          else if (!this.peaked) { this.peaked = true; nod.v += 0.3; }
-          if (this.next) { const nx = this.next; this.go(nx.to, nx.dur, nx.curve); }
-        }
-      } else if (this.to !== this.rest && now > this.holdUntil) this.release();
-      P.pose[0] = this.curve(this.u); P.pose[1] = this.from || this.to ? 1 : 0;
+      // the rest pose arrived after she was already showing: ease into it
+      if (!this.cur && !this.old && this.rest !== REST_POSE && poseTex[REST_POSE]) { this.rest = REST_POSE; this.restFade = loaded ? 0 : 1; }
+      if (this.restFade < 1) this.restFade = Math.min(1, this.restFade + dt / (calm ? 0.8 : 0.6));
+      let c = this.cur;
+      if (c && this.pend && !this.old && c.s < c.first) {
+        // the old gesture is down to its first in-between: the new one starts rising under it
+        this.old = c;
+        c = this.cur = this.make(this.pend); c.v = 0.5 * Math.abs(this.old.v);
+        this.pend = null;
+      }
+      const o = this.old;
+      if (o) { o.target = 0; this.spring(o, dt); if (o.s < 0.004 && Math.abs(o.v) < 0.05) this.old = null; }
+      if (c) {
+        this.spring(c, dt);
+        if (c.target > 0) {
+          if (!this.cued && c.s >= 1.5) { this.cued = true; this.cue(c.id); }
+          if (!this.reached && c.s >= 2.9) {             // arrived: a small settle through the head and shoulders
+            this.reached = true; this.reachAt = now; this.wanderAt = now + rand(0.7, 1.3);
+            nod.v += 0.2; this.bob.v += 24;
+          }
+          if (this.reached && now > this.holdUntil) this.release();
+          else if (this.reached && c.max > 3 && now > this.wanderAt) {
+            // holding: every second or two the hand shifts to the hold variant or back, a small
+            // unhurried beat (lingering half-way between the two would show both); the float in
+            // body() keeps it alive in between
+            c.target = c.target > 3.4 ? 3 + rand(0, 0.05) : 4 - rand(0, 0.05);
+            c.w = W.hold; this.wanderAt = now + rand(1.1, 2.0);
+          }
+        } else if (!this.pend && c.s < 0.004 && Math.abs(c.v) < 0.05) { this.cur = c = null; this.restAt = now; }
+      }
+      // what to draw: the two pictures either side of the position, and how far between them
+      let f = 0, lo = 0.2, amt = 0.8;
+      this.A = this.B = this.C = this.rest;
+      if (this.restFade < 1) { this.A = ''; f = easeInOut(this.restFade); amt = 1; }
+      else if (c) {
+        let i = 0;
+        while (i < c.fr.length - 2 && c.s > c.fr[i + 1].at) i++;
+        const a = c.fr[i], b = c.fr[i + 1], span = b.at - a.at;
+        this.A = a.id; this.B = b.id; f = clamp((c.s - a.at) / span);
+        if (span > 1) { lo = 0.3; amt = 1; }             // in-betweens missing: far-apart pictures, so switch the arm quickly rather than ghost it
+        else if (b.at > 3) { lo = 0.3; amt = 1; }        // the hold variant: the hand shifts over in a moment, like a small beat, rather than lingering half-way
+      }
+      // handing over: the old gesture's first in-between fades out over the new gesture's pictures
+      const cw = this.old ? clamp(this.old.s / this.old.first) : 0;
+      if (this.old) this.C = this.old.fr[1].id;
+      P.pose[0] = f; P.pose[1] = this.rest || c || this.old ? 1 : 0; P.pose[2] = cw;
+      P.sharp[0] = lo; P.sharp[1] = amt;
+    },
+    // the body's own small motion (below the neck only): chest breathing, shoulders that follow
+    // the arms' speed, a settle on arrival, and a held hand that floats a little
+    body(t, dt, breath) {
+      const c = this.cur, v = (c ? c.v : 0) + (this.old ? this.old.v : 0);
+      const b = this.bob;
+      b.v += (-180 * b.x - 14 * b.v) * dt; b.x += b.v * dt;
+      this.inhale *= Math.exp(-dt / 0.6);
+      const up = c ? smooth(2.2, 3, c.s) : 0, k = calm ? 0.5 : 1;
+      P.chest[0] = breath * 1.2 + 0.6 * this.inhale * (1 - this.inhale) * 4 + (1.5 * clamp(v / 9, -1, 1) - b.x) * k;
+      P.chest[1] = up * k * (0.9 * Math.sin(t * 2.5) + 0.5 * Math.sin(t * 1.37 + 1.3));
+      P.chest[2] = up * k * (0.9 * Math.sin(t * 2.9 + 0.7) + 0.5 * Math.sin(t * 1.61 + 2.1));
+      P.chest[3] = c ? 0.8 * clamp(c.v / 9, -1, 1) * c.side * k : 0;
     },
   };
 
@@ -750,7 +882,7 @@ export async function createFace(stage) {
   };
 
   // Works out this frame's pose: the numbers the shader needs.
-  const P = { head: [0, 0, 0, 0], body: [0, 0, 0], mouth: [0, 0, 0, 0], eyes: [0, 0, 0, 0], gaze: [0, 0], brow: [0, 0, 0, 0], pose: [0, 0] };
+  const P = { head: [0, 0, 0, 0], body: [0, 0, 0], mouth: [0, 0, 0, 0], eyes: [0, 0, 0, 0], gaze: [0, 0], brow: [0, 0, 0, 0], pose: [0, 0, 0, 0], sharp: [0.2, 0.8], chest: [0, 0, 0, 0] };
   function pose(t, dt) {
     const s = face.state, base = BASE[s] || BASE.idle;
     const talk = clamp(audio.env * 1.5) * (audio.voiced > 0 ? 1 : 0);
@@ -786,7 +918,8 @@ export async function createFace(stage) {
     const roll = head.roll + drift(t, 3) * 0.02 + listening * 0.035 + thinking * gaze.side * 0.045 * away;
 
     P.head = [yaw * 115, pitch * 105, roll * 0.75, pitch * 55 + lips.open * 1.2];
-    P.body = [drift(t * 0.8, 6) * 0.0045 + yaw * 0.012, breath * 1.7 + 0.4 - gesture.dip(), t];
+    P.body = [drift(t * 0.8, 6) * 0.0045 + yaw * 0.012, breath * 1.7 + 0.4, t];
+    gesture.body(t, dt, breath);
     // mouth: the five vowel shapes become jaw opening, lip width and how much teeth show
     P.mouth = [
       30 * lips.A + 23 * lips.O + 15 * lips.E + 8 * lips.I + 9 * lips.U,
@@ -803,7 +936,8 @@ export async function createFace(stage) {
   function draw() {
     gl.uniform4fv(U.uHead, P.head); gl.uniform3fv(U.uBody, P.body); gl.uniform4fv(U.uMouth, P.mouth);
     gl.uniform4fv(U.uEyes, P.eyes); gl.uniform2fv(U.uGaze, P.gaze); gl.uniform4fv(U.uBrow, P.brow);
-    bindPose(1, gesture.from); bindPose(2, gesture.to); gl.uniform2fv(U.uPose, P.pose);
+    bindPose(1, gesture.A); bindPose(2, gesture.B); bindPose(3, gesture.C); bindPose(4, gesture.rest);
+    gl.uniform4fv(U.uPose, P.pose); gl.uniform2fv(U.uSharp, P.sharp); gl.uniform4fv(U.uChest, P.chest);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
   function step(dt) {
@@ -821,6 +955,7 @@ export async function createFace(stage) {
     requestAnimationFrame(frame);
     const dt = Math.min((ts - last) / 1000, 0.05); last = ts;
     if (!loaded || stage.hidden || canvas.hidden) return; // nothing to show: save the battery
+    uploadWaiting();
     step(dt);
     draw();
     if (++frames >= 30) { fps = (frames * 1000) / (ts - fpsAt); frames = 0; fpsAt = ts; }
@@ -844,13 +979,14 @@ export async function createFace(stage) {
   window.miaSay = sayText;
   window.miaFace = face;
   window.miaStep = (dt = 0.033) => {
-    if (loaded) { step(dt); draw(); }
+    if (loaded) { uploadWaiting(); step(dt); draw(); }
     const r2 = (v) => +v.toFixed(2);
     return { mouth: { aa: r2(lips.A), ih: r2(lips.I), ou: r2(lips.U), ee: r2(lips.E), oh: r2(lips.O) },
       mood: Object.fromEntries(Object.entries(mood).map(([k, v]) => [k, r2(v)])), viseme: lips.cur?.v || null, blink: r2(lids.v),
       gaze: [r2(gaze.yaw), r2(gaze.pitch)], nod: r2(nod.x), state: face.state };
   };
-  window.miaDebug = { audio, lips, mood, pulse, gaze, head, nod, P, gesture, wordVisemes, setState, setUserSpeaking, draw, get fps() { return fps; } };
+  // miaDebug.gesture shows the arms' state (s, v, chain, weights); miaDebug.play('hand-on-heart') forces a gesture
+  window.miaDebug = { audio, lips, mood, pulse, gaze, head, nod, P, gesture, poseTex, wordVisemes, setState, setUserSpeaking, draw, play: (id) => gesture.play(id), get fps() { return fps; } };
 
   loadPoses();
   await loadPortrait();
