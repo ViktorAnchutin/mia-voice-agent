@@ -258,6 +258,149 @@ class File:
         return bytes(out)
 
 
+    # -- RML (Rive Markup Language): the same file as editable text ----------------------
+    def to_rml(self):
+        """The same file as RML, for the Rive CLI: `rive <dir> --rev=x.rev` turns it into a
+        project the Rive editor opens. Draw order matches to_bytes (first sibling in front)."""
+        from xml.sax.saxutils import quoteattr
+
+        objs = self._order()
+        rid = lambda n: f"0:{n + 1}"  # 0:0 is reserved
+        for o in objs:
+            o.rid = rid(o.id)
+        nxt = [len(objs)]
+
+        def new_id():
+            nxt[0] += 1
+            return rid(nxt[0])
+
+        def attr(type_name, name, value):
+            ftype = TYPES[type_name][1][name][1]
+            if ftype == C:
+                return f'{name}="{value & 0xFFFFFFFF:08X}"'
+            if ftype == B:
+                return f'{name}="{"true" if value else "false"}"'
+            if ftype == S:
+                return f"{name}={quoteattr(str(value))}"
+            if ftype == D:
+                return f'{name}="{float(value):.6g}"'
+            return f'{name}="{int(value)}"'
+
+        def tag(type_name, props, extra=""):
+            parts = [type_name] + [attr(type_name, k, v) for k, v in props.items()]
+            return " ".join(parts) + (" " + extra if extra else "")
+
+        aid = {an: new_id() for an in self.anims}
+        sm_id = new_id()
+        style_id = new_id()
+        lines = ['<Rive version="1" kind="fragment">']
+
+        def visit(o, depth):
+            pad = "    " * depth
+            props = {k: v for k, v in o.props.items()}
+            extra = [f'id="{o.rid}"']
+            for p, target in o.refs.items():
+                extra.append(f'{p}="{target.rid}"')
+            if o.type == "Artboard":
+                extra += [f'defaultStateMachineId="{sm_id}"', f'styleId="{style_id}"']
+            plain = [k for k in o.kids if not k.drawn]
+            drawn = [k for k in o.kids if k.drawn]
+            kids = plain + drawn[::-1]
+            head = tag(o.type, props, " ".join(extra))
+            if not kids and o.type != "Artboard":
+                lines.append(f"{pad}<{head}/>")
+                return
+            lines.append(f"{pad}<{head}>")
+            if o.type == "Artboard":
+                lines.append(f'{pad}    <LayoutComponentStyle name="Artboard Style" id="{style_id}"/>')
+            for k in kids:
+                visit(k, depth + 1)
+            if o.type == "Artboard":
+                state_machine(depth + 1)
+                animations(depth + 1)
+            lines.append(f"{pad}</{o.type}>")
+
+        def state_machine(depth):
+            pad = "    " * depth
+            lines.append(f"{pad}<StateMachine name={quoteattr(self.sm_name)} id=\"{sm_id}\">")
+            in_ids = []
+            for kind, name, value in self.inputs:
+                i = new_id()
+                in_ids.append(i)
+                lines.append(f"{pad}    <{kind} name={quoteattr(name)} value=\"{value:g}\" id=\"{i}\"/>")
+            ops = ["equal", "notEqual", "lessThanOrEqual", "greaterThanOrEqual", "lessThan", "greaterThan"]
+            for name, states in self.layers:
+                p2 = pad + "        "
+                lines.append(f"{pad}    <StateMachineLayer name={quoteattr(name)} id=\"{new_id()}\">")
+                sids = [new_id() for _ in states]
+                lines.append(f'{p2}<AnyState x="0" y="-120"/>')
+                lines.append(f'{p2}<ExitState x="{160 * (len(states) + 1)}" y="-120"/>')
+                lines.append(f'{p2}<EntryState x="0" y="0"><StateTransition stateToId="{sids[0]}"/></EntryState>')
+                for n, (st, sid) in enumerate(zip(states, sids)):
+                    pos = f'x="{160 * (n + 1)}" y="{0 if n % 2 == 0 else 120}"'
+                    if st["kind"] == "anim":
+                        trans = st.get("transitions", [])
+                        if not trans:
+                            lines.append(f'{p2}<AnimationState {pos} animationId="{aid[st["anim"]]}" id="{sid}"/>')
+                            continue
+                        lines.append(f'{p2}<AnimationState {pos} animationId="{aid[st["anim"]]}" id="{sid}">')
+                        for to, ms, conds in trans:
+                            lines.append(f'{p2}    <StateTransition stateToId="{sids[to]}" duration="{ms}">')
+                            for inp, op, val in conds:
+                                lines.append(f'{p2}        <TransitionNumberCondition inputId="{in_ids[inp]}" '
+                                             f'opValue="{ops[op]}" value="{val:g}"/>')
+                            lines.append(f"{p2}    </StateTransition>")
+                        lines.append(f"{p2}</AnimationState>")
+                    elif st["kind"] == "blend1d":
+                        lines.append(f'{p2}<BlendState1DInput {pos} inputId="{in_ids[st["input"]]}" id="{sid}">')
+                        for an, val in sorted(st["stops"], key=lambda s: s[1]):
+                            lines.append(f'{p2}    <BlendAnimation1D animationId="{aid[an]}" value="{val:g}"/>')
+                        lines.append(f"{p2}</BlendState1DInput>")
+                    elif st["kind"] == "direct":
+                        lines.append(f'{p2}<BlendStateDirect {pos} id="{sid}">')
+                        for an, inp in st["mixes"]:
+                            if inp is None:
+                                lines.append(f'{p2}    <BlendAnimationDirect animationId="{aid[an]}" '
+                                             f'blendSource="mixValue" mixValue="100"/>')
+                            else:
+                                lines.append(f'{p2}    <BlendAnimationDirect animationId="{aid[an]}" '
+                                             f'inputId="{in_ids[inp]}"/>')
+                        lines.append(f"{p2}</BlendStateDirect>")
+                lines.append(f"{pad}    </StateMachineLayer>")
+            lines.append(f"{pad}</StateMachine>")
+
+        def animations(depth):
+            pad = "    " * depth
+            loops = ["oneShot", "loop", "pingPong"]
+            interps = {HOLD: "hold", LINEAR: "linear", CUBIC: "cubic"}
+            e = self.ease.props
+            for an in self.anims:
+                lines.append(f"{pad}<LinearAnimation name={quoteattr(an.name)} fps=\"{an.fps}\" "
+                             f"duration=\"{an.duration}\" loopValue=\"{loops[an.loop]}\" id=\"{aid[an]}\">")
+                by_obj = {}
+                for (obj, prop), frames in an.keys.items():
+                    by_obj.setdefault(obj, []).append((prop, frames))
+                for obj, plist in by_obj.items():
+                    lines.append(f'{pad}    <KeyedObject objectId="{obj.rid}">')
+                    for prop, frames in plist:
+                        lines.append(f'{pad}        <KeyedProperty property="{prop}">')
+                        for frame, value, interp in sorted(frames, key=lambda f: f[0]):
+                            kf = (f'KeyFrameDouble frame="{frame}" value="{float(value):.6g}" '
+                                  f'interpolationType="{interps[interp]}"')
+                            if interp == CUBIC:
+                                lines.append(f"{pad}            <{kf}><CubicEaseInterpolator x1=\"{e['x1']:g}\" "
+                                             f"y1=\"{e['y1']:g}\" x2=\"{e['x2']:g}\" y2=\"{e['y2']:g}\"/></KeyFrameDouble>")
+                            else:
+                                lines.append(f"{pad}            <{kf}/>")
+                        lines.append(f"{pad}        </KeyedProperty>")
+                    lines.append(f"{pad}    </KeyedObject>")
+                lines.append(f"{pad}</LinearAnimation>")
+
+        visit(self.artboard, 1)
+        lines.append("</Rive>")
+        return "\n".join(lines) + "\n"
+
+
 _DEFAULTS = {"scaleX": 1.0, "scaleY": 1.0, "opacity": 1.0}
 
 

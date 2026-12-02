@@ -913,6 +913,16 @@ f.layer("gesture", [
     for i, an in enumerate(gestures)
 ])
 
+if len(sys.argv) > 2 and sys.argv[1] == "--rml":
+    # an RML project for the Rive CLI / editor: `rive <dir> --rev=mia.rev`
+    proj = Path(sys.argv[2])
+    proj.mkdir(parents=True, exist_ok=True)
+    (proj / "rive.yaml").write_text("name: mia\n")
+    rml = f.to_rml()
+    (proj / "mia.rml").write_text(rml)
+    print(f"{proj}: mia.rml {len(rml)} chars, {len(f.anims)} animations, {len(f.inputs)} inputs, {len(f.layers)} layers")
+    sys.exit(0)
+
 out = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[2] / "web" / "mia.riv"
 data = f.to_bytes()
 out.write_bytes(data)
